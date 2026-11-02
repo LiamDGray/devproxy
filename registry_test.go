@@ -1,0 +1,95 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestAllocateNewPort(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create registry: %v", err)
+	}
+
+	entry1, err := reg.Allocate("my-app", "My Test App", "/health")
+	if err != nil {
+		t.Fatalf("failed to allocate port: %v", err)
+	}
+
+	if entry1.Port < 18000 || entry1.Port > 18999 {
+		t.Errorf("allocated port %d outside expected range [18000, 18999]", entry1.Port)
+	}
+	if entry1.Name != "my-app" {
+		t.Errorf("expected name 'my-app', got '%s'", entry1.Name)
+	}
+
+	// Idempotent allocation
+	entry2, err := reg.Allocate("my-app", "", "")
+	if err != nil {
+		t.Fatalf("failed second allocation: %v", err)
+	}
+	if entry2.Port != entry1.Port {
+		t.Errorf("expected idempotent port %d, got %d", entry1.Port, entry2.Port)
+	}
+
+	// Another app
+	entry3, err := reg.Allocate("other-app", "", "")
+	if err != nil {
+		t.Fatalf("failed to allocate other-app: %v", err)
+	}
+	if entry3.Port == entry1.Port {
+		t.Errorf("expected distinct port for other-app, got same port %d", entry3.Port)
+	}
+
+	// Verify persistence by reloading from disk
+	reg2, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to reload registry: %v", err)
+	}
+	loaded, exists := reg2.Get("my-app")
+	if !exists {
+		t.Fatalf("expected my-app to exist after reload")
+	}
+	if loaded.Port != entry1.Port {
+		t.Errorf("expected loaded port %d, got %d", entry1.Port, loaded.Port)
+	}
+}
+
+func TestRegisterAndRemove(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create registry: %v", err)
+	}
+
+	err = reg.Register("custom-app", 18080, "Perchance Studio", "/health")
+	if err != nil {
+		t.Fatalf("failed to register custom-app: %v", err)
+	}
+
+	entry, exists := reg.Get("custom-app")
+	if !exists {
+		t.Fatalf("expected custom-app to exist")
+	}
+	if entry.Port != 18080 {
+		t.Errorf("expected port 18080, got %d", entry.Port)
+	}
+	if entry.Description != "Perchance Studio" {
+		t.Errorf("expected description 'Perchance Studio', got '%s'", entry.Description)
+	}
+
+	// Remove
+	err = reg.Remove("custom-app")
+	if err != nil {
+		t.Fatalf("failed to remove custom-app: %v", err)
+	}
+	_, exists = reg.Get("custom-app")
+	if exists {
+		t.Errorf("expected custom-app to be removed")
+	}
+}

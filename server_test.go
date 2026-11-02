@@ -1,0 +1,152 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestDashboardRender(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create registry: %v", err)
+	}
+
+	_ = reg.Register("perchance", 18080, "Perchance Studio", "/health")
+	_ = reg.Register("autolith", 18001, "Autolith Bridge", "/docs")
+
+	handler := NewProxyHandler(reg, 8000)
+
+	req := httptest.NewRequest("GET", "http://localhost:8000/", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	bodyStr := string(body)
+
+	if !strings.Contains(bodyStr, "Perchance Studio") {
+		t.Errorf("dashboard missing 'Perchance Studio'")
+	}
+	if !strings.Contains(bodyStr, "http://perchance.localhost:8000") {
+		t.Errorf("dashboard missing link to perchance.localhost:8000")
+	}
+	if !strings.Contains(bodyStr, "Autolith Bridge") {
+		t.Errorf("dashboard missing 'Autolith Bridge'")
+	}
+}
+
+func TestSubdomainReverseProxy(t *testing.T) {
+	// 1. Upstream backend
+	upstreamReceivedPath := ""
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamReceivedPath = r.URL.Path
+		w.Header().Set("X-Custom-Header", "proxy-test")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("Upstream response OK"))
+	}))
+	defer upstream.Close()
+
+	// Extract port from upstream.URL
+	var upstreamPort int
+	_, err := fmt.Sscanf(upstream.URL, "http://127.0.0.1:%d", &upstreamPort)
+	if err != nil {
+		t.Fatalf("failed to parse upstream port: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+	_ = reg.Register("my-service", upstreamPort, "My Service", "/health")
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// 2. Request targeting my-service.localhost:8000
+	req := httptest.NewRequest("GET", "http://my-service.localhost:8000/api/v1/resource", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "Upstream response OK" {
+		t.Errorf("unexpected body: %s", string(body))
+	}
+	if resp.Header.Get("X-Custom-Header") != "proxy-test" {
+		t.Errorf("missing forwarded header")
+	}
+	if upstreamReceivedPath != "/api/v1/resource" {
+		t.Errorf("upstream received wrong path: %s", upstreamReceivedPath)
+	}
+}
+
+func TestSubdomainNotFound(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+
+	handler := NewProxyHandler(reg, 8000)
+
+	req := httptest.NewRequest("GET", "http://nonexistent.localhost:8000/", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "nonexistent") {
+		t.Errorf("expected 404 body to mention 'nonexistent'")
+	}
+}
+
+func TestAPIAllocEndpoint(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+
+	handler := NewProxyHandler(reg, 8000)
+
+	payload := []byte(`{"name": "dynamic-app", "description": "Created via API"}`)
+	req := httptest.NewRequest("POST", "http://localhost:8000/api/alloc", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from /api/alloc, got %d", resp.StatusCode)
+	}
+
+	var res struct {
+		Name string `json:"name"`
+		Port int    `json:"port"`
+		URL  string `json:"url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if res.Name != "dynamic-app" {
+		t.Errorf("expected name 'dynamic-app', got '%s'", res.Name)
+	}
+	if res.Port < 18000 || res.Port > 18999 {
+		t.Errorf("expected port in 18000-18999, got %d", res.Port)
+	}
+	if res.URL != "http://dynamic-app.localhost:8000" {
+		t.Errorf("expected url 'http://dynamic-app.localhost:8000', got '%s'", res.URL)
+	}
+}
