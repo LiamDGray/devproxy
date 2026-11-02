@@ -26,11 +26,12 @@ type RouteEntry struct {
 }
 
 type Registry struct {
-	mu         sync.RWMutex
-	filePath   string
-	routes     map[string]RouteEntry
-	portMin    int
-	portMax    int
+	mu          sync.RWMutex
+	filePath    string
+	routes      map[string]RouteEntry
+	portMin     int
+	portMax     int
+	lastModTime time.Time
 }
 
 func sanitizeName(name string) string {
@@ -68,17 +69,20 @@ func NewRegistry(filePath string) (*Registry, error) {
 	return reg, nil
 }
 
-func (r *Registry) load() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
+func (r *Registry) loadLocked() error {
 	data, err := os.ReadFile(r.filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			r.routes = make(map[string]RouteEntry)
+			r.lastModTime = time.Time{}
 			return nil
 		}
 		return fmt.Errorf("failed to read registry file %s: %w", r.filePath, err)
+	}
+
+	info, err := os.Stat(r.filePath)
+	if err == nil {
+		r.lastModTime = info.ModTime()
 	}
 
 	var list []RouteEntry
@@ -93,6 +97,22 @@ func (r *Registry) load() error {
 		}
 	}
 	return nil
+}
+
+func (r *Registry) checkReloadLocked() {
+	info, err := os.Stat(r.filePath)
+	if err != nil {
+		return
+	}
+	if !info.ModTime().Equal(r.lastModTime) {
+		_ = r.loadLocked()
+	}
+}
+
+func (r *Registry) load() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.loadLocked()
 }
 
 func (r *Registry) saveLocked() error {
@@ -119,6 +139,10 @@ func (r *Registry) saveLocked() error {
 	if err := os.Rename(tmpFile, r.filePath); err != nil {
 		_ = os.Remove(tmpFile)
 		return fmt.Errorf("failed to replace registry file: %w", err)
+	}
+
+	if info, err := os.Stat(r.filePath); err == nil {
+		r.lastModTime = info.ModTime()
 	}
 	return nil
 }
@@ -238,16 +262,18 @@ func (r *Registry) Remove(rawName string) error {
 
 func (r *Registry) Get(rawName string) (RouteEntry, bool) {
 	name := sanitizeName(rawName)
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.checkReloadLocked()
 
 	entry, found := r.routes[name]
 	return entry, found
 }
 
 func (r *Registry) List() []RouteEntry {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.checkReloadLocked()
 
 	list := make([]RouteEntry, 0, len(r.routes))
 	for _, entry := range r.routes {

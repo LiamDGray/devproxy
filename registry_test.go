@@ -93,3 +93,46 @@ func TestRegisterAndRemove(t *testing.T) {
 		t.Errorf("expected custom-app to be removed")
 	}
 }
+
+func TestExternalFileModificationReload(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+
+	reg1, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create reg1: %v", err)
+	}
+
+	reg2, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create reg2: %v", err)
+	}
+
+	// reg2 adds a new route
+	err = reg2.Register("synced-app", 18055, "Auto-sync test", "/health")
+	if err != nil {
+		t.Fatalf("failed to register in reg2: %v", err)
+	}
+
+	// reg1 should see it via auto-reload
+	entry, exists := reg1.Get("synced-app")
+	if !exists {
+		t.Fatalf("expected reg1 to see synced-app via reload")
+	}
+	if entry.Port != 18055 {
+		t.Errorf("expected port 18055, got %d", entry.Port)
+	}
+
+	list := reg1.List()
+	found := false
+	for _, it := range list {
+		if it.Name == "synced-app" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("expected reg1.List() to contain synced-app")
+	}
+}
+
