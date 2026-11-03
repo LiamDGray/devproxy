@@ -114,6 +114,69 @@ func TestLauncherCustomStopCommand(t *testing.T) {
 	}
 }
 
+func TestLauncherDeterministicProcessGroupSurvival(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create registry: %v", err)
+	}
+
+	testPort := getFreeTestPort(t)
+
+	err = reg.Upsert(RouteEntry{
+		Name:        "daemon-survivor",
+		Port:        testPort,
+		Description: "Mock daemon without custom stop command",
+		HealthPath:  "/",
+		LaunchCmd:   fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
+	})
+	if err != nil {
+		t.Fatalf("failed to upsert route: %v", err)
+	}
+
+	launcher1 := NewLauncher(reg)
+	if err := launcher1.Launch("daemon-survivor"); err != nil {
+		t.Fatalf("failed to launch: %v", err)
+	}
+
+	// Wait for health
+	started := false
+	for i := 0; i < 30; i++ {
+		if checkServiceHealth(testPort, "/") {
+			started = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !started {
+		t.Fatalf("server failed to start on port %d within 3s", testPort)
+	}
+
+	// Instantiate a FRESH launcher (simulating DevProxy daemon restart)
+	launcher2 := NewLauncher(reg)
+
+	// Stop using the fresh launcher instance
+	if err := launcher2.Stop("daemon-survivor"); err != nil {
+		t.Fatalf("failed to stop with fresh launcher: %v", err)
+	}
+
+	// Assert that port is released within 3s
+	stopped := false
+	for i := 0; i < 30; i++ {
+		if !checkServiceHealth(testPort, "/") {
+			stopped = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !stopped {
+		// Clean up rogue process if test failed
+		t.Errorf("server was not stopped deterministically across launcher instances on port %d", testPort)
+	}
+}
+
 func fileExists(path string) bool {
 	info, err := filepath.Glob(path)
 	return err == nil && len(info) > 0

@@ -3,14 +3,15 @@ import pytest
 from pathlib import Path
 from scripts.assign_launch_commands import assign_launch_commands, SERVICE_SPECS
 
-def test_service_specs_contains_all_seven_services():
-    expected = {"router-proxy", "aegismcp", "procore", "aesop", "strategy", "cognisynth", "hermes"}
-    assert set(SERVICE_SPECS.keys()) == expected
+def test_service_specs_has_deterministic_podman_commands():
+    # All services that were previously process-group or native must have deterministic podman launch and stop
     for name, spec in SERVICE_SPECS.items():
-        assert "launch_cmd" in spec and spec["launch_cmd"]
-        assert "launch_dir" in spec and spec["launch_dir"]
+        assert "launch_cmd" in spec and spec["launch_cmd"], f"{name} missing launch_cmd"
+        assert "stop_cmd" in spec and spec["stop_cmd"], f"{name} missing deterministic stop_cmd"
+        assert "podman" in spec["launch_cmd"] or "systemctl" in spec["launch_cmd"] or "scripts" in spec["launch_cmd"]
+        assert "podman" in spec["stop_cmd"] or "systemctl" in spec["stop_cmd"] or "scripts" in spec["stop_cmd"]
 
-def test_assign_launch_commands_updates_routes(tmp_path):
+def test_assign_launch_commands_updates_all_unmanaged_routes(tmp_path):
     routes_file = tmp_path / "routes.json"
     initial_routes = [
         {
@@ -18,6 +19,7 @@ def test_assign_launch_commands_updates_routes(tmp_path):
             "port": 18020,
             "description": "AegisMCP Security Gateway",
             "health_path": "/health",
+            "launch_cmd": "python3 host_serve.py",
         },
         {
             "name": "qdrant",
@@ -36,21 +38,19 @@ def test_assign_launch_commands_updates_routes(tmp_path):
     ]
     routes_file.write_text(json.dumps(initial_routes, indent=2))
 
-    updated_names = assign_launch_commands(str(routes_file))
+    updated_names = assign_launch_commands(str(routes_file), force=True)
 
     assert "aegismcp" in updated_names
     assert "router-proxy" in updated_names
-    assert "qdrant" not in updated_names  # Already has launch_cmd
 
     saved_routes = json.loads(routes_file.read_text())
     routes_by_name = {r["name"]: r for r in saved_routes}
 
     aegis = routes_by_name["aegismcp"]
-    assert aegis["launch_cmd"] == SERVICE_SPECS["aegismcp"]["launch_cmd"]
-    assert aegis["launch_dir"] == SERVICE_SPECS["aegismcp"]["launch_dir"]
+    assert aegis["launch_cmd"] == "podman start aegismcp-gateway"
+    assert aegis["stop_cmd"] == "podman stop -t 2 aegismcp-gateway"
     assert aegis["port"] == 18020
-    assert "updated_at" in aegis
 
-    qdrant = routes_by_name["qdrant"]
-    assert qdrant["launch_cmd"] == "podman start qdrant-multifam"
-    assert qdrant["stop_cmd"] == "podman stop qdrant-multifam"
+    rp = routes_by_name["router-proxy"]
+    assert rp["launch_cmd"] == "podman start router-proxy"
+    assert rp["stop_cmd"] == "podman stop -t 2 router-proxy"

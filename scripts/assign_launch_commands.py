@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assign startup and stop commands to unmanaged DevProxy services."""
+"""Assign deterministic rootless Podman startup and stop commands to DevProxy services."""
 
 from __future__ import annotations
 
@@ -14,24 +14,52 @@ DEFAULT_ROUTES_PATH = Path.home() / ".config" / "devproxy" / "routes.json"
 
 SERVICE_SPECS: Dict[str, Dict[str, Any]] = {
     "router-proxy": {
-        "launch_cmd": "python3 /home/liam/src/multifam/router_proxy.py",
+        "launch_cmd": "podman start router-proxy",
+        "stop_cmd": "podman stop -t 2 router-proxy",
         "launch_dir": "/home/liam/src/multifam",
         "health_path": "/",
     },
     "aegismcp": {
-        "launch_cmd": "python3 -m mcpexpert.aegismcp.cli serve --host 127.0.0.1 --port 18020",
+        "launch_cmd": "podman start aegismcp-gateway",
+        "stop_cmd": "podman stop -t 2 aegismcp-gateway",
         "launch_dir": "/home/liam/src/aegismcp",
         "health_path": "/health",
     },
     "procore": {
-        "launch_cmd": "PYTHONPATH=. python3 -m procore_mcp.server --demo --transport sse --host 127.0.0.1 --port 18018",
+        "launch_cmd": "podman start procore-mcp",
+        "stop_cmd": "podman stop -t 2 procore-mcp",
         "launch_dir": "/home/liam/src/procore-mcp",
         "health_path": "/",
     },
     "aesop": {
-        "launch_cmd": "/home/liam/src/aesop/.venv/bin/uvicorn aesop.runtime.app:app --host 127.0.0.1 --port 18010",
+        "launch_cmd": "podman start aesop-server",
+        "stop_cmd": "podman stop -t 2 aesop-server",
         "launch_dir": "/home/liam/src/aesop",
         "health_path": "/api/health",
+    },
+    "sillytavern": {
+        "launch_cmd": "podman start sillytavern",
+        "stop_cmd": "podman stop -t 2 sillytavern",
+        "launch_dir": "/home/liam/src/SillyTavern",
+        "health_path": "/",
+    },
+    "steelman": {
+        "launch_cmd": "podman start steelman",
+        "stop_cmd": "podman stop -t 2 steelman",
+        "launch_dir": "/home/liam/src/steelman",
+        "health_path": "/",
+    },
+    "stemtutor": {
+        "launch_cmd": "podman start stemtutor",
+        "stop_cmd": "podman stop -t 2 stemtutor",
+        "launch_dir": "/home/liam/src/stemtutor",
+        "health_path": "/",
+    },
+    "subteachers": {
+        "launch_cmd": "podman start subteachers",
+        "stop_cmd": "podman stop -t 2 subteachers",
+        "launch_dir": "/home/liam/src/subteachers.org",
+        "health_path": "/",
     },
     "strategy": {
         "launch_cmd": "podman compose up -d",
@@ -46,10 +74,34 @@ SERVICE_SPECS: Dict[str, Dict[str, Any]] = {
         "health_path": "/health",
     },
     "hermes": {
-        "launch_cmd": "python3 /home/liam/src/hermes-agent-src/hermes dashboard --port 9119 --host 127.0.0.1 --no-open",
-        "stop_cmd": "python3 /home/liam/src/hermes-agent-src/hermes dashboard --stop",
+        "launch_cmd": "podman start hermes-dashboard",
+        "stop_cmd": "podman stop -t 2 hermes-dashboard",
         "launch_dir": "/home/liam/src/hermes-agent-src",
         "health_path": "/",
+    },
+    "autolith": {
+        "launch_cmd": "podman start autolith-harness",
+        "stop_cmd": "podman stop -t 2 autolith-harness",
+        "launch_dir": "/home/liam/src/autolith",
+        "health_path": "/health",
+    },
+    "qdrant": {
+        "launch_cmd": "podman start qdrant-multifam",
+        "stop_cmd": "podman stop -t 2 qdrant-multifam",
+        "launch_dir": "/home/liam/src/multifam",
+        "health_path": "/",
+    },
+    "paperclip": {
+        "launch_cmd": "podman start paperclip-demo",
+        "stop_cmd": "podman stop -t 2 paperclip-demo",
+        "launch_dir": "/home/liam/src/fic",
+        "health_path": "/api/health",
+    },
+    "perchance": {
+        "launch_cmd": "systemctl --user start perchance-studio.service",
+        "stop_cmd": "systemctl --user stop perchance-studio.service",
+        "launch_dir": "/home/liam/src/image-studio",
+        "health_path": "/health",
     },
 }
 
@@ -59,7 +111,7 @@ def assign_launch_commands(routes_path: str | Path | None = None, force: bool = 
 
     Args:
         routes_path: Path to routes.json (defaults to ~/.config/devproxy/routes.json).
-        force: If True, overwrite existing non-empty launch_cmd.
+        force: If True, overwrite existing launch_cmd/stop_cmd with deterministic commands.
 
     Returns:
         List of service names that were updated.
@@ -79,7 +131,8 @@ def assign_launch_commands(routes_path: str | Path | None = None, force: bool = 
         if name in SERVICE_SPECS:
             spec = SERVICE_SPECS[name]
             existing_cmd = entry.get("launch_cmd", "").strip()
-            if not existing_cmd or force:
+            existing_stop = entry.get("stop_cmd", "").strip()
+            if not existing_cmd or not existing_stop or force:
                 entry["launch_cmd"] = spec["launch_cmd"]
                 entry["launch_dir"] = spec["launch_dir"]
                 if "stop_cmd" in spec:
@@ -100,9 +153,10 @@ def assign_launch_commands(routes_path: str | Path | None = None, force: bool = 
 
 
 def main() -> None:
-    routes_file = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_ROUTES_PATH
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    routes_file = Path(args[0]) if args else DEFAULT_ROUTES_PATH
     force_update = "--force" in sys.argv
-    print(f"Assigning startup commands in: {routes_file}")
+    print(f"Assigning deterministic Podman commands in: {routes_file}")
     updated = assign_launch_commands(routes_file, force=force_update)
     print(f"Successfully updated {len(updated)} services: {', '.join(updated) if updated else 'none (all already configured)'}")
 

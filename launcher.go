@@ -15,6 +15,7 @@ type Launcher struct {
 	mu        sync.Mutex
 	processes map[string]*exec.Cmd
 	logDir    string
+	pidsDir   string
 }
 
 func NewLauncher(reg *Registry) *Launcher {
@@ -22,10 +23,14 @@ func NewLauncher(reg *Registry) *Launcher {
 	logDir := filepath.Join(home, ".config", "devproxy", "logs")
 	_ = os.MkdirAll(logDir, 0755)
 
+	pidsDir := filepath.Join(home, ".config", "devproxy", "pids")
+	_ = os.MkdirAll(pidsDir, 0755)
+
 	return &Launcher{
 		reg:       reg,
 		processes: make(map[string]*exec.Cmd),
 		logDir:    logDir,
+		pidsDir:   pidsDir,
 	}
 }
 
@@ -76,10 +81,19 @@ func (l *Launcher) Launch(rawName string) error {
 
 	l.processes[name] = cmd
 
+	pgid, pgidErr := syscall.Getpgid(cmd.Process.Pid)
+	if pgidErr == nil {
+		pidFile := filepath.Join(l.pidsDir, fmt.Sprintf("%s.pid", name))
+		_ = os.WriteFile(pidFile, []byte(fmt.Sprintf("%d %d\n", cmd.Process.Pid, pgid)), 0644)
+	}
+
 	// Asynchronously monitor process termination
 	go func(serviceName string, runningCmd *exec.Cmd, logHandle *os.File) {
 		_ = runningCmd.Wait()
 		_ = logHandle.Close()
+
+		pidFile := filepath.Join(l.pidsDir, fmt.Sprintf("%s.pid", serviceName))
+		_ = os.Remove(pidFile)
 
 		l.mu.Lock()
 		if current, exists := l.processes[serviceName]; exists && current == runningCmd {
@@ -139,6 +153,34 @@ func (l *Launcher) Stop(rawName string) error {
 				_ = cmd.Process.Kill()
 			}
 		}
+	}
+
+	// 3. Deterministic persistent pidfile cleanup across restarts
+	pidFile := filepath.Join(l.pidsDir, fmt.Sprintf("%s.pid", name))
+	if pidData, err := os.ReadFile(pidFile); err == nil {
+		var pid, pgid int
+		if _, err := fmt.Sscanf(string(pidData), "%d %d", &pid, &pgid); err == nil {
+			if pgid > 0 {
+				_ = syscall.Kill(-pgid, syscall.SIGTERM)
+				time.Sleep(100 * time.Millisecond)
+				if err := syscall.Kill(-pgid, syscall.Signal(0)); err == nil {
+					_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				}
+			} else if pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGTERM)
+				time.Sleep(100 * time.Millisecond)
+				if err := syscall.Kill(pid, syscall.Signal(0)); err == nil {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+				}
+			}
+		}
+		_ = os.Remove(pidFile)
+	}
+
+	// 4. Deterministic socket reclaim failsafe if still listening
+	if checkServiceHealth(entry.Port, entry.HealthPath) {
+		cmd := exec.Command("fuser", "-k", "-n", "tcp", fmt.Sprintf("%d", entry.Port))
+		_ = cmd.Run()
 	}
 
 	return nil
