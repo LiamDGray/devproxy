@@ -3,11 +3,15 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"html/template"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -128,6 +132,15 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 <p>Register it with: <code>devproxy alloc %s</code> or <code>devproxy register %s &lt;port&gt;</code></p>
 <p><a href="http://localhost:%d/" style="color:#818cf8;">← Back to DevProxy Directory</a></p>
 </body></html>`, template.HTMLEscapeString(subdomain), template.HTMLEscapeString(subdomain), template.HTMLEscapeString(subdomain), h.listenPort)
+			return
+		}
+
+		isBrowserRoot := (r.URL.Path == "/" || r.URL.Path == "/__readme" || r.URL.Path == "/__docs") &&
+			(r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			!strings.Contains(r.Header.Get("Accept"), "application/json")
+
+		if (entry.NoFrontend && isBrowserRoot) || r.URL.Path == "/__readme" || r.URL.Path == "/__docs" {
+			h.serveReadmeDocs(w, entry)
 			return
 		}
 
@@ -264,6 +277,164 @@ func (h *ProxyHandler) serveSplash(w http.ResponseWriter, entry RouteEntry) {
 	})
 }
 
+func (h *ProxyHandler) serveReadmeDocs(w http.ResponseWriter, entry RouteEntry) {
+	readmeContent := ""
+	readmeFound := false
+
+	if entry.LaunchDir != "" {
+		candidates := []string{
+			filepath.Join(entry.LaunchDir, "README.md"),
+			filepath.Join(entry.LaunchDir, "README.markdown"),
+			filepath.Join(entry.LaunchDir, "README.org"),
+			filepath.Join(entry.LaunchDir, "README.txt"),
+			filepath.Join(entry.LaunchDir, "README"),
+		}
+		for _, c := range candidates {
+			if data, err := os.ReadFile(c); err == nil && len(data) > 0 {
+				readmeContent = string(data)
+				readmeFound = true
+				break
+			}
+		}
+	}
+
+	if !readmeFound {
+		readmeContent = fmt.Sprintf("# %s\n\n%s\n\n*Note: No README.md was found in `%s`.*",
+			entry.Name, entry.Description, entry.LaunchDir)
+	}
+
+	renderedBody := renderMarkdownToHTML(readmeContent)
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+
+	tmpl := template.Must(template.New("readme").Parse(readmeHTML))
+	_ = tmpl.Execute(w, map[string]interface{}{
+		"Name":        entry.Name,
+		"Port":        entry.Port,
+		"Description": entry.Description,
+		"ListenPort":  h.listenPort,
+		"LaunchDir":   entry.LaunchDir,
+		"Content":     renderedBody,
+	})
+}
+
+func renderMarkdownToHTML(input string) template.HTML {
+	lines := strings.Split(input, "\n")
+	var out strings.Builder
+	inCode := false
+	inList := false
+
+	flushList := func() {
+		if inList {
+			out.WriteString("</ul>\n")
+			inList = false
+		}
+	}
+
+	reLink := regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
+	reCode := regexp.MustCompile("`([^`]+)`")
+	reBold := regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	reItalic := regexp.MustCompile(`\*([^*]+)\*`)
+	reImage := regexp.MustCompile(`!\[([^\]]*)\]\(([^)]+)\)`)
+
+	formatInline := func(s string) string {
+		s = html.EscapeString(s)
+		s = reImage.ReplaceAllString(s, `<img src="$2" alt="$1" style="max-width:100%;border-radius:6px;margin:0.5rem 0;" />`)
+		s = reLink.ReplaceAllString(s, `<a href="$2" target="_blank" style="color:#818cf8;text-decoration:underline;">$1</a>`)
+		s = reCode.ReplaceAllString(s, `<code style="background:#1e293b;padding:0.2rem 0.4rem;border-radius:4px;color:#f43f5e;font-size:0.9em;">$1</code>`)
+		s = reBold.ReplaceAllString(s, `<strong>$1</strong>`)
+		s = reItalic.ReplaceAllString(s, `<em>$1</em>`)
+		return s
+	}
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+
+		// Code block toggle
+		if strings.HasPrefix(trimmed, "```") {
+			flushList()
+			if inCode {
+				out.WriteString("</code></pre>\n")
+				inCode = false
+			} else {
+				inCode = true
+				out.WriteString(`<pre style="background:#0f172a;border:1px solid #334155;border-radius:8px;padding:1rem;overflow-x:auto;margin:1rem 0;color:#e2e8f0;font-family:monospace;font-size:0.9rem;"><code>`)
+			}
+			continue
+		}
+
+		if inCode {
+			out.WriteString(html.EscapeString(line))
+			out.WriteString("\n")
+			continue
+		}
+
+		// Horizontal rule
+		if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+			flushList()
+			out.WriteString(`<hr style="border:0;border-top:1px solid #334155;margin:2rem 0;" />` + "\n")
+			continue
+		}
+
+		// Headings
+		if strings.HasPrefix(trimmed, "# ") {
+			flushList()
+			out.WriteString(fmt.Sprintf(`<h1 style="font-size:2rem;font-weight:700;margin:1.8rem 0 0.8rem;color:#f8fafc;border-bottom:1px solid #1e293b;padding-bottom:0.5rem;">%s</h1>`+"\n", formatInline(trimmed[2:])))
+			continue
+		}
+		if strings.HasPrefix(trimmed, "## ") {
+			flushList()
+			out.WriteString(fmt.Sprintf(`<h2 style="font-size:1.5rem;font-weight:600;margin:1.5rem 0 0.6rem;color:#f1f5f9;border-bottom:1px solid #1e293b;padding-bottom:0.4rem;">%s</h2>`+"\n", formatInline(trimmed[3:])))
+			continue
+		}
+		if strings.HasPrefix(trimmed, "### ") {
+			flushList()
+			out.WriteString(fmt.Sprintf(`<h3 style="font-size:1.25rem;font-weight:600;margin:1.2rem 0 0.5rem;color:#e2e8f0;">%s</h3>`+"\n", formatInline(trimmed[4:])))
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#### ") {
+			flushList()
+			out.WriteString(fmt.Sprintf(`<h4 style="font-size:1.1rem;font-weight:600;margin:1rem 0 0.4rem;color:#cbd5e1;">%s</h4>`+"\n", formatInline(trimmed[5:])))
+			continue
+		}
+
+		// Blockquotes
+		if strings.HasPrefix(trimmed, "> ") {
+			flushList()
+			out.WriteString(fmt.Sprintf(`<blockquote style="border-left:4px solid #6366f1;padding:0.5rem 1rem;margin:1rem 0;background:rgba(99,102,241,0.05);color:#94a3b8;border-radius:0 6px 6px 0;">%s</blockquote>`+"\n", formatInline(trimmed[2:])))
+			continue
+		}
+
+		// Unordered list
+		if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
+			if !inList {
+				out.WriteString(`<ul style="margin:0.8rem 0;padding-left:1.5rem;color:#cbd5e1;line-height:1.7;">` + "\n")
+				inList = true
+			}
+			out.WriteString(fmt.Sprintf(`<li>%s</li>`+"\n", formatInline(trimmed[2:])))
+			continue
+		}
+
+		// Empty line
+		if trimmed == "" {
+			flushList()
+			continue
+		}
+
+		// Normal paragraph
+		flushList()
+		out.WriteString(fmt.Sprintf(`<p style="line-height:1.7;margin:0.8rem 0;color:#cbd5e1;">%s</p>`+"\n", formatInline(trimmed)))
+	}
+
+	flushList()
+	if inCode {
+		out.WriteString("</code></pre>\n")
+	}
+
+	return template.HTML(out.String())
+}
+
 type DashboardItem struct {
 	Name        string
 	Port        int
@@ -272,6 +443,7 @@ type DashboardItem struct {
 	DirectURL   string
 	Healthy     bool
 	HasLauncher bool
+	NoFrontend  bool
 	UpdatedAt   string
 }
 
@@ -298,6 +470,7 @@ func (h *ProxyHandler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				DirectURL:   fmt.Sprintf("http://127.0.0.1:%d", e.Port),
 				Healthy:     healthy,
 				HasLauncher: e.LaunchCmd != "",
+				NoFrontend:  e.NoFrontend,
 				UpdatedAt:   e.UpdatedAt.Format("2006-01-02 15:04"),
 			}
 			itemsMu.Lock()
@@ -506,6 +679,7 @@ const dashboardHTML = `<!DOCTYPE html>
     <div class="service-card">
       <div class="card-header">
         <a href="{{.URL}}" class="service-name" target="_blank">{{.Name}}</a>
+        {{if .NoFrontend}}<span style="font-size: 0.7rem; background: rgba(147, 51, 234, 0.2); color: #c084fc; border: 1px solid rgba(147, 51, 234, 0.4); padding: 0.1rem 0.4rem; border-radius: 4px; margin-left: 0.4rem;">Docs 📖</span>{{end}}
         <span class="status-dot {{if .Healthy}}status-healthy{{else}}status-down{{end}}" title="{{if .Healthy}}Online (Healthy){{else}}Offline / Unreachable{{end}}"></span>
       </div>
       <div class="service-desc">
@@ -515,11 +689,11 @@ const dashboardHTML = `<!DOCTYPE html>
         <span class="port-tag">127.0.0.1:{{.Port}}</span>
         <div class="btn-group">
           {{if .Healthy}}
-            <a href="{{.URL}}" class="btn btn-open" target="_blank">Open ↗</a>
+            <a href="{{.URL}}" class="btn btn-open" target="_blank">{{if .NoFrontend}}Open Docs ↗{{else}}Open ↗{{end}}</a>
             {{if .HasLauncher}}<button class="btn btn-stop" onclick="stopService('{{.Name}}', this)">Stop</button>{{end}}
           {{else}}
             {{if .HasLauncher}}<button class="btn btn-launch" onclick="launchService('{{.Name}}', this)">▶ Launch</button>{{end}}
-            <a href="{{.URL}}" class="btn btn-open-dim" target="_blank" title="Wake on demand">Open ↗</a>
+            <a href="{{.URL}}" class="btn btn-open-dim" target="_blank" title="View documentation">{{if .NoFrontend}}Open Docs ↗{{else}}Open ↗{{end}}</a>
           {{end}}
         </div>
       </div>
@@ -680,4 +854,135 @@ const splashHTML = `<!DOCTYPE html>
   </script>
 </body>
 </html>`
+
+const readmeHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Name}} — DevProxy Documentation</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card-bg: #131c2e;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 2rem 1rem;
+      display: flex;
+      justify-content: center;
+    }
+    .container {
+      max-width: 900px;
+      width: 100%;
+    }
+    .nav-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 2rem;
+      padding-bottom: 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-bar a {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.95rem;
+    }
+    .nav-bar a:hover {
+      text-decoration: underline;
+    }
+    .service-badge {
+      background: rgba(99, 102, 241, 0.15);
+      border: 1px solid var(--accent);
+      color: #818cf8;
+      font-size: 0.75rem;
+      padding: 0.25rem 0.6rem;
+      border-radius: 9999px;
+      font-weight: 600;
+    }
+    .header-box {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      margin-bottom: 2rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+    }
+    .header-box h1 {
+      font-size: 1.6rem;
+      color: #fff;
+    }
+    .header-box p {
+      color: var(--muted);
+      font-size: 0.95rem;
+      margin-top: 0.25rem;
+    }
+    .readme-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 2.5rem;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
+    }
+    .markdown-body pre {
+      background: #080c14;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 1rem;
+      overflow-x: auto;
+      margin: 1.2rem 0;
+    }
+    .markdown-body code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .footer {
+      text-align: center;
+      margin-top: 3rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="nav-bar">
+      <a href="http://localhost:{{.ListenPort}}/">← Back to DevProxy Directory</a>
+      <span class="service-badge">📖 Headless API / MCP Service</span>
+    </div>
+
+    <div class="header-box">
+      <div>
+        <h1>{{.Name}}</h1>
+        <p>{{if .Description}}{{.Description}}{{else}}Backend service with no graphical interface{{end}}</p>
+      </div>
+      <div>
+        <span style="font-family: monospace; background: #080c14; border: 1px solid #334155; padding: 0.35rem 0.75rem; border-radius: 6px; font-size: 0.85rem; color: #38bdf8;">
+          127.0.0.1:{{.Port}}
+        </span>
+      </div>
+    </div>
+
+    <div class="readme-card markdown-body">
+      {{.Content}}
+    </div>
+
+    <div class="footer">
+      Rendered automatically by <strong>DevProxy</strong> from <code>{{.LaunchDir}}/README.md</code>
+    </div>
+  </div>
+</body>
+</html>`
+
 

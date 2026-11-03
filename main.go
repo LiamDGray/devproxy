@@ -79,6 +79,7 @@ func runCLI(args []string, out io.Writer) error {
 		launchCmd := fs.String("launch", "", "Command to launch the service")
 		launchDir := fs.String("dir", "", "Working directory for launch_cmd")
 		stopCmd := fs.String("stop", "", "Command to stop the service")
+		noFrontend := fs.Bool("no-frontend", false, "Service has no web frontend; render README.md as HTML")
 		asJSON := fs.Bool("json", false, "Output as JSON")
 		proxyPort := fs.Int("port", 8000, "DevProxy main listening port")
 		config := fs.String("config", "", "Path to routes.json")
@@ -101,10 +102,11 @@ func runCLI(args []string, out io.Writer) error {
 			return err
 		}
 
-		if *launchCmd != "" || *launchDir != "" || *stopCmd != "" {
+		if *launchCmd != "" || *launchDir != "" || *stopCmd != "" || *noFrontend {
 			entry.LaunchCmd = *launchCmd
 			entry.LaunchDir = *launchDir
 			entry.StopCmd = *stopCmd
+			entry.NoFrontend = *noFrontend
 			_ = reg.Upsert(entry)
 		}
 
@@ -131,13 +133,14 @@ func runCLI(args []string, out io.Writer) error {
 		launchCmd := fs.String("launch", "", "Command to launch the service")
 		launchDir := fs.String("dir", "", "Working directory for launch_cmd")
 		stopCmd := fs.String("stop", "", "Command to stop the service")
+		noFrontend := fs.Bool("no-frontend", false, "Service has no web frontend; render README.md as HTML")
 		config := fs.String("config", "", "Path to routes.json")
 		if err := fs.Parse(reorderArgs(fs, cmdArgs)); err != nil {
 			return err
 		}
 
 		if fs.NArg() < 2 {
-			return fmt.Errorf("usage: devproxy register <name> <port> [--desc ...] [--health ...] [--launch ...] [--dir ...] [--stop ...]")
+			return fmt.Errorf("usage: devproxy register <name> <port> [--desc ...] [--health ...] [--launch ...] [--dir ...] [--stop ...] [--no-frontend]")
 		}
 		name := fs.Arg(0)
 		port, err := strconv.Atoi(fs.Arg(1))
@@ -158,6 +161,7 @@ func runCLI(args []string, out io.Writer) error {
 			LaunchCmd:   *launchCmd,
 			LaunchDir:   *launchDir,
 			StopCmd:     *stopCmd,
+			NoFrontend:  *noFrontend,
 		}
 		if err := reg.Upsert(entry); err != nil {
 			return err

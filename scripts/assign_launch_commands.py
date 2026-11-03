@@ -18,90 +18,105 @@ SERVICE_SPECS: Dict[str, Dict[str, Any]] = {
         "stop_cmd": "podman stop -t 2 router-proxy",
         "launch_dir": "/home/liam/src/multifam",
         "health_path": "/",
+        "no_frontend": True,
     },
     "aegismcp": {
         "launch_cmd": "podman start aegismcp-gateway",
         "stop_cmd": "podman stop -t 2 aegismcp-gateway",
         "launch_dir": "/home/liam/src/aegismcp",
         "health_path": "/health",
+        "no_frontend": True,
     },
     "procore": {
         "launch_cmd": "podman start procore-mcp",
         "stop_cmd": "podman stop -t 2 procore-mcp",
         "launch_dir": "/home/liam/src/procore-mcp",
         "health_path": "/",
+        "no_frontend": True,
     },
     "aesop": {
         "launch_cmd": "podman start aesop-server",
         "stop_cmd": "podman stop -t 2 aesop-server",
         "launch_dir": "/home/liam/src/aesop",
         "health_path": "/api/health",
-    },
-    "sillytavern": {
-        "launch_cmd": "podman start sillytavern",
-        "stop_cmd": "podman stop -t 2 sillytavern",
-        "launch_dir": "/home/liam/src/SillyTavern",
-        "health_path": "/",
-    },
-    "steelman": {
-        "launch_cmd": "podman start steelman",
-        "stop_cmd": "podman stop -t 2 steelman",
-        "launch_dir": "/home/liam/src/steelman",
-        "health_path": "/",
-    },
-    "stemtutor": {
-        "launch_cmd": "podman start stemtutor",
-        "stop_cmd": "podman stop -t 2 stemtutor",
-        "launch_dir": "/home/liam/src/stemtutor",
-        "health_path": "/",
-    },
-    "subteachers": {
-        "launch_cmd": "podman start subteachers",
-        "stop_cmd": "podman stop -t 2 subteachers",
-        "launch_dir": "/home/liam/src/subteachers.org",
-        "health_path": "/",
-    },
-    "strategy": {
-        "launch_cmd": "podman compose up -d",
-        "stop_cmd": "podman compose down",
-        "launch_dir": "/home/liam/src/strategy",
-        "health_path": "/",
-    },
-    "cognisynth": {
-        "launch_cmd": "./scripts/up.sh 18016",
-        "stop_cmd": "./scripts/down.sh",
-        "launch_dir": "/home/liam/src/cognisynth",
-        "health_path": "/health",
-    },
-    "hermes": {
-        "launch_cmd": "podman start hermes-dashboard",
-        "stop_cmd": "podman stop -t 2 hermes-dashboard",
-        "launch_dir": "/home/liam/src/hermes-agent-src",
-        "health_path": "/",
+        "no_frontend": True,
     },
     "autolith": {
         "launch_cmd": "podman start autolith-harness",
         "stop_cmd": "podman stop -t 2 autolith-harness",
         "launch_dir": "/home/liam/src/autolith",
         "health_path": "/health",
+        "no_frontend": True,
     },
-    "qdrant": {
-        "launch_cmd": "podman start qdrant-multifam",
-        "stop_cmd": "podman stop -t 2 qdrant-multifam",
-        "launch_dir": "/home/liam/src/multifam",
+    "strategy": {
+        "launch_cmd": "podman compose up -d",
+        "stop_cmd": "podman compose down",
+        "launch_dir": "/home/liam/src/strategy",
         "health_path": "/",
+        "no_frontend": True,
+    },
+    "cognisynth": {
+        "launch_cmd": "./scripts/up.sh 18016",
+        "stop_cmd": "./scripts/down.sh",
+        "launch_dir": "/home/liam/src/cognisynth",
+        "health_path": "/health",
+        "no_frontend": True,
     },
     "paperclip": {
         "launch_cmd": "podman start paperclip-demo",
         "stop_cmd": "podman stop -t 2 paperclip-demo",
         "launch_dir": "/home/liam/src/fic",
         "health_path": "/api/health",
+        "no_frontend": True,
+    },
+    "sillytavern": {
+        "launch_cmd": "podman start sillytavern",
+        "stop_cmd": "podman stop -t 2 sillytavern",
+        "launch_dir": "/home/liam/src/SillyTavern",
+        "health_path": "/",
+        "no_frontend": False,
+    },
+    "steelman": {
+        "launch_cmd": "podman start steelman",
+        "stop_cmd": "podman stop -t 2 steelman",
+        "launch_dir": "/home/liam/src/steelman",
+        "health_path": "/",
+        "no_frontend": False,
+    },
+    "stemtutor": {
+        "launch_cmd": "podman start stemtutor",
+        "stop_cmd": "podman stop -t 2 stemtutor",
+        "launch_dir": "/home/liam/src/stemtutor",
+        "health_path": "/",
+        "no_frontend": False,
+    },
+    "subteachers": {
+        "launch_cmd": "podman start subteachers",
+        "stop_cmd": "podman stop -t 2 subteachers",
+        "launch_dir": "/home/liam/src/subteachers.org",
+        "health_path": "/",
+        "no_frontend": False,
+    },
+    "hermes": {
+        "launch_cmd": "podman start hermes-dashboard",
+        "stop_cmd": "podman stop -t 2 hermes-dashboard",
+        "launch_dir": "/home/liam/src/hermes-agent-src",
+        "health_path": "/",
+        "no_frontend": False,
+    },
+    "qdrant": {
+        "launch_cmd": "podman start qdrant-multifam",
+        "stop_cmd": "podman stop -t 2 qdrant-multifam",
+        "launch_dir": "/home/liam/src/multifam",
+        "health_path": "/",
+        "no_frontend": False,
     },
     "perchance": {
         "launch_cmd": "systemctl --user start perchance-studio.service",
         "stop_cmd": "systemctl --user stop perchance-studio.service",
         "launch_dir": "/home/liam/src/image-studio",
         "health_path": "/health",
+        "no_frontend": False,
     },
 }
 
@@ -139,6 +154,8 @@ def assign_launch_commands(routes_path: str | Path | None = None, force: bool = 
                     entry["stop_cmd"] = spec["stop_cmd"]
                 if "health_path" in spec and not entry.get("health_path"):
                     entry["health_path"] = spec["health_path"]
+                if "no_frontend" in spec:
+                    entry["no_frontend"] = spec["no_frontend"]
                 entry["updated_at"] = now_iso
                 updated_names.append(name)
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -237,4 +238,54 @@ func TestOnDemandLaunchSplash(t *testing.T) {
 	// Clean up by stopping
 	_ = handler.launcher.Stop("ondemand-app")
 }
+
+func TestNoFrontendServiceRendersReadme(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create registry: %v", err)
+	}
+
+	appDir := filepath.Join(tmpDir, "procore-app")
+	_ = os.MkdirAll(appDir, 0755)
+	readmeContent := "# Procore Construction MCP Server\n\nFastMCP server for Claude Desktop.\n\n## Tools\n- `list_projects`\n- `list_rfis`\n"
+	_ = os.WriteFile(filepath.Join(appDir, "README.md"), []byte(readmeContent), 0644)
+
+	testPort := getFreeTestPort(t)
+
+	_ = reg.Upsert(RouteEntry{
+		Name:        "procore",
+		Port:        testPort,
+		Description: "Procore MCP Server",
+		LaunchDir:   appDir,
+		NoFrontend:  true,
+	})
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// 1. Browser requesting root ("/") with Accept: text/html
+	req := httptest.NewRequest("GET", "http://procore.localhost:8000/", nil)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	bodyStr := string(body)
+
+	if !strings.Contains(bodyStr, "Procore Construction MCP Server") {
+		t.Errorf("expected rendered HTML to contain header, got: %s", bodyStr)
+	}
+	if !strings.Contains(bodyStr, "FastMCP server for Claude Desktop.") {
+		t.Errorf("expected rendered HTML to contain description, got: %s", bodyStr)
+	}
+	if !strings.Contains(bodyStr, "list_projects") {
+		t.Errorf("expected rendered HTML to contain tools list, got: %s", bodyStr)
+	}
+}
+
 

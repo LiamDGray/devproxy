@@ -49,8 +49,10 @@ def test_assign_launch_commands_updates_all_unmanaged_routes(tmp_path):
     aegis = routes_by_name["aegismcp"]
     assert aegis["launch_cmd"] == "podman start aegismcp-gateway"
     assert aegis["stop_cmd"] == "podman stop -t 2 aegismcp-gateway"
+    assert aegis["no_frontend"] is True
     assert aegis["port"] == 18020
 
     rp = routes_by_name["router-proxy"]
     assert rp["launch_cmd"] == "podman start router-proxy"
     assert rp["stop_cmd"] == "podman stop -t 2 router-proxy"
+    assert rp["no_frontend"] is True
