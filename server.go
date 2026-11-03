@@ -19,6 +19,7 @@ type ProxyHandler struct {
 	listenPort int
 	proxies    map[int]*httputil.ReverseProxy
 	proxiesMu  sync.RWMutex
+	launcher   *Launcher
 }
 
 func NewProxyHandler(reg *Registry, listenPort int) *ProxyHandler {
@@ -26,6 +27,7 @@ func NewProxyHandler(reg *Registry, listenPort int) *ProxyHandler {
 		reg:        reg,
 		listenPort: listenPort,
 		proxies:    make(map[int]*httputil.ReverseProxy),
+		launcher:   NewLauncher(reg),
 	}
 }
 
@@ -129,6 +131,14 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if !checkServiceHealth(entry.Port, entry.HealthPath) {
+			if entry.LaunchCmd != "" {
+				_ = h.launcher.Launch(entry.Name)
+				h.serveSplash(w, entry)
+				return
+			}
+		}
+
 		proxy := h.getReverseProxy(entry.Port)
 		proxy.ServeHTTP(w, r)
 		return
@@ -208,6 +218,26 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 
+	case strings.HasSuffix(r.URL.Path, "/launch") && r.Method == http.MethodPost:
+		name := strings.TrimPrefix(r.URL.Path, "/api/routes/")
+		name = strings.TrimSuffix(name, "/launch")
+		if err := h.launcher.Launch(name); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": "launching", "name": name})
+
+	case strings.HasSuffix(r.URL.Path, "/stop") && r.Method == http.MethodPost:
+		name := strings.TrimPrefix(r.URL.Path, "/api/routes/")
+		name = strings.TrimSuffix(name, "/stop")
+		if err := h.launcher.Stop(name); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": "stopped", "name": name})
+
 	case strings.HasPrefix(r.URL.Path, "/api/routes/") && r.Method == http.MethodDelete:
 		name := strings.TrimPrefix(r.URL.Path, "/api/routes/")
 		if err := h.reg.Remove(name); err != nil {
@@ -222,6 +252,18 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (h *ProxyHandler) serveSplash(w http.ResponseWriter, entry RouteEntry) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	tmpl := template.Must(template.New("splash").Parse(splashHTML))
+	_ = tmpl.Execute(w, map[string]interface{}{
+		"Name":        entry.Name,
+		"Port":        entry.Port,
+		"Description": entry.Description,
+		"ListenPort":  h.listenPort,
+	})
+}
+
 type DashboardItem struct {
 	Name        string
 	Port        int
@@ -229,6 +271,7 @@ type DashboardItem struct {
 	URL         string
 	DirectURL   string
 	Healthy     bool
+	HasLauncher bool
 	UpdatedAt   string
 }
 
@@ -254,6 +297,7 @@ func (h *ProxyHandler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				URL:         fmt.Sprintf("http://%s.localhost:%d", e.Name, h.listenPort),
 				DirectURL:   fmt.Sprintf("http://127.0.0.1:%d", e.Port),
 				Healthy:     healthy,
+				HasLauncher: e.LaunchCmd != "",
 				UpdatedAt:   e.UpdatedAt.Format("2006-01-02 15:04"),
 			}
 			itemsMu.Lock()
@@ -385,6 +429,48 @@ const dashboardHTML = `<!DOCTYPE html>
       padding: 2px 6px;
       border-radius: 4px;
     }
+    .btn {
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid transparent;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background 0.15s ease;
+    }
+    .btn-open {
+      background: rgba(99, 102, 241, 0.2);
+      color: #818cf8;
+      border-color: rgba(99, 102, 241, 0.4);
+    }
+    .btn-open:hover { background: rgba(99, 102, 241, 0.35); }
+    .btn-open-dim {
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--muted);
+      border-color: var(--border);
+    }
+    .btn-open-dim:hover { color: var(--text); }
+    .btn-launch {
+      background: rgba(16, 185, 129, 0.2);
+      color: #34d399;
+      border-color: rgba(16, 185, 129, 0.4);
+    }
+    .btn-launch:hover { background: rgba(16, 185, 129, 0.35); }
+    .btn-stop {
+      background: rgba(239, 68, 68, 0.15);
+      color: #f87171;
+      border-color: rgba(239, 68, 68, 0.3);
+    }
+    .btn-stop:hover { background: rgba(239, 68, 68, 0.25); }
+    .btn-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
     .instructions {
       background: var(--card-bg);
       border: 1px solid var(--border);
@@ -427,7 +513,15 @@ const dashboardHTML = `<!DOCTYPE html>
       </div>
       <div class="card-footer">
         <span class="port-tag">127.0.0.1:{{.Port}}</span>
-        <a href="{{.URL}}" style="color: #818cf8; text-decoration: none; font-weight: 500;" target="_blank">Open ↗</a>
+        <div class="btn-group">
+          {{if .Healthy}}
+            <a href="{{.URL}}" class="btn btn-open" target="_blank">Open ↗</a>
+            {{if .HasLauncher}}<button class="btn btn-stop" onclick="stopService('{{.Name}}', this)">Stop</button>{{end}}
+          {{else}}
+            {{if .HasLauncher}}<button class="btn btn-launch" onclick="launchService('{{.Name}}', this)">▶ Launch</button>{{end}}
+            <a href="{{.URL}}" class="btn btn-open-dim" target="_blank" title="Wake on demand">Open ↗</a>
+          {{end}}
+        </div>
       </div>
     </div>
     {{end}}
@@ -440,8 +534,150 @@ const dashboardHTML = `<!DOCTYPE html>
 
   <div class="instructions">
     <strong>Agent Instructions:</strong><br>
-    To allocate a port for a new service: <code>PORT=$(devproxy alloc &lt;app-name&gt;)</code><br>
+    To allocate a port: <code>PORT=$(devproxy alloc &lt;app-name&gt; --launch "...")</code><br>
     Then bind your app to <code>127.0.0.1:$PORT</code>. It will automatically route at <code>http://&lt;app-name&gt;.localhost:{{.ListenPort}}</code>.
   </div>
+
+  <script>
+    async function launchService(name, btn) {
+      btn.disabled = true;
+      btn.innerText = "Launching...";
+      try {
+        const res = await fetch('/api/routes/' + encodeURIComponent(name) + '/launch', { method: 'POST' });
+        if (!res.ok) throw new Error(await res.text());
+        pollHealth(name, btn);
+      } catch (err) {
+        alert("Launch failed: " + err.message);
+        btn.disabled = false;
+        btn.innerText = "▶ Launch";
+      }
+    }
+
+    async function stopService(name, btn) {
+      btn.disabled = true;
+      btn.innerText = "Stopping...";
+      try {
+        const res = await fetch('/api/routes/' + encodeURIComponent(name) + '/stop', { method: 'POST' });
+        if (!res.ok) throw new Error(await res.text());
+        setTimeout(() => window.location.reload(), 1200);
+      } catch (err) {
+        alert("Stop failed: " + err.message);
+        btn.disabled = false;
+        btn.innerText = "Stop";
+      }
+    }
+
+    function pollHealth(name, btn) {
+      let attempts = 0;
+      const interval = setInterval(async () => {
+        attempts++;
+        try {
+          const res = await fetch('/api/routes');
+          const routes = await res.json();
+          const match = routes.find(r => r.name === name);
+          if (match && match.healthy) {
+            clearInterval(interval);
+            window.location.reload();
+          }
+        } catch (e) {}
+        if (attempts > 30) {
+          clearInterval(interval);
+          btn.disabled = false;
+          btn.innerText = "Retry Launch";
+        }
+      }, 500);
+    }
+  </script>
 </body>
 </html>`
+
+const splashHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Starting {{.Name}}...</title>
+  <style>
+    body {
+      background: #0b0f19;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      margin: 0;
+    }
+    .splash-card {
+      background: #131b2e;
+      border: 1px solid #263352;
+      border-radius: 12px;
+      padding: 2.5rem;
+      max-width: 440px;
+      width: 90%;
+      text-align: center;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+    }
+    .spinner {
+      width: 44px;
+      height: 44px;
+      border: 4px solid rgba(99, 102, 241, 0.2);
+      border-top-color: #6366f1;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 1.5rem auto;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    h2 { font-size: 1.3rem; margin-bottom: 0.5rem; }
+    p { color: #94a3b8; font-size: 0.9rem; line-height: 1.5; margin-bottom: 1.5rem; }
+    .status-tag {
+      font-family: monospace;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      color: #818cf8;
+      display: inline-block;
+    }
+    .back-link {
+      display: block;
+      margin-top: 1.5rem;
+      color: #94a3b8;
+      text-decoration: none;
+      font-size: 0.85rem;
+    }
+    .back-link:hover { color: #f1f5f9; }
+  </style>
+</head>
+<body>
+  <div class="splash-card">
+    <div class="spinner"></div>
+    <h2>Starting {{.Name}}...</h2>
+    <p>{{if .Description}}{{.Description}}{{else}}Booting development application in the background.{{end}}</p>
+    <div class="status-tag">Waiting for 127.0.0.1:{{.Port}}</div>
+    <a href="http://localhost:{{.ListenPort}}/" class="back-link">← Back to DevProxy Directory</a>
+  </div>
+
+  <script>
+    let tries = 0;
+    const interval = setInterval(async () => {
+      tries++;
+      try {
+        const res = await fetch('/api/routes');
+        const routes = await res.json();
+        const app = routes.find(r => r.name === "{{.Name}}");
+        if (app && app.healthy) {
+          clearInterval(interval);
+          window.location.reload();
+        }
+      } catch (err) {}
+      if (tries > 45) {
+        clearInterval(interval);
+        document.querySelector('h2').innerText = "Launch timed out";
+        document.querySelector('p').innerText = "The service took longer than expected to report healthy.";
+      }
+    }, 600);
+  </script>
+</body>
+</html>`
+

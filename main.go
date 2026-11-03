@@ -76,6 +76,9 @@ func runCLI(args []string, out io.Writer) error {
 		fs.SetOutput(out)
 		desc := fs.String("desc", "", "Description of the service")
 		health := fs.String("health", "/health", "Health check path")
+		launchCmd := fs.String("launch", "", "Command to launch the service")
+		launchDir := fs.String("dir", "", "Working directory for launch_cmd")
+		stopCmd := fs.String("stop", "", "Command to stop the service")
 		asJSON := fs.Bool("json", false, "Output as JSON")
 		proxyPort := fs.Int("port", 8000, "DevProxy main listening port")
 		config := fs.String("config", "", "Path to routes.json")
@@ -84,7 +87,7 @@ func runCLI(args []string, out io.Writer) error {
 		}
 
 		if fs.NArg() < 1 {
-			return fmt.Errorf("usage: devproxy alloc <name> [--desc ...] [--health ...] [--json]")
+			return fmt.Errorf("usage: devproxy alloc <name> [--desc ...] [--health ...] [--launch ...] [--json]")
 		}
 		name := fs.Arg(0)
 
@@ -98,12 +101,20 @@ func runCLI(args []string, out io.Writer) error {
 			return err
 		}
 
+		if *launchCmd != "" || *launchDir != "" || *stopCmd != "" {
+			entry.LaunchCmd = *launchCmd
+			entry.LaunchDir = *launchDir
+			entry.StopCmd = *stopCmd
+			_ = reg.Upsert(entry)
+		}
+
 		if *asJSON {
 			resp := map[string]interface{}{
 				"name":        entry.Name,
 				"port":        entry.Port,
 				"url":         fmt.Sprintf("http://%s.localhost:%d", entry.Name, *proxyPort),
 				"description": entry.Description,
+				"launch_cmd":  entry.LaunchCmd,
 			}
 			return json.NewEncoder(out).Encode(resp)
 		}
@@ -117,13 +128,16 @@ func runCLI(args []string, out io.Writer) error {
 		fs.SetOutput(out)
 		desc := fs.String("desc", "", "Description of the service")
 		health := fs.String("health", "/health", "Health check path")
+		launchCmd := fs.String("launch", "", "Command to launch the service")
+		launchDir := fs.String("dir", "", "Working directory for launch_cmd")
+		stopCmd := fs.String("stop", "", "Command to stop the service")
 		config := fs.String("config", "", "Path to routes.json")
 		if err := fs.Parse(reorderArgs(fs, cmdArgs)); err != nil {
 			return err
 		}
 
 		if fs.NArg() < 2 {
-			return fmt.Errorf("usage: devproxy register <name> <port> [--desc ...] [--health ...]")
+			return fmt.Errorf("usage: devproxy register <name> <port> [--desc ...] [--health ...] [--launch ...] [--dir ...] [--stop ...]")
 		}
 		name := fs.Arg(0)
 		port, err := strconv.Atoi(fs.Arg(1))
@@ -136,10 +150,65 @@ func runCLI(args []string, out io.Writer) error {
 			return fmt.Errorf("failed to load registry: %w", err)
 		}
 
-		if err := reg.Register(name, port, *desc, *health); err != nil {
+		entry := RouteEntry{
+			Name:        name,
+			Port:        port,
+			Description: *desc,
+			HealthPath:  *health,
+			LaunchCmd:   *launchCmd,
+			LaunchDir:   *launchDir,
+			StopCmd:     *stopCmd,
+		}
+		if err := reg.Upsert(entry); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "Registered %s -> 127.0.0.1:%d\n", name, port)
+		return nil
+
+	case "launch", "start":
+		fs := flag.NewFlagSet("launch", flag.ContinueOnError)
+		fs.SetOutput(out)
+		config := fs.String("config", "", "Path to routes.json")
+		if err := fs.Parse(reorderArgs(fs, cmdArgs)); err != nil {
+			return err
+		}
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: devproxy launch <name>")
+		}
+		name := fs.Arg(0)
+
+		reg, err := NewRegistry(*config)
+		if err != nil {
+			return fmt.Errorf("failed to load registry: %w", err)
+		}
+		launcher := NewLauncher(reg)
+		if err := launcher.Launch(name); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Launched %s\n", name)
+		return nil
+
+	case "stop":
+		fs := flag.NewFlagSet("stop", flag.ContinueOnError)
+		fs.SetOutput(out)
+		config := fs.String("config", "", "Path to routes.json")
+		if err := fs.Parse(reorderArgs(fs, cmdArgs)); err != nil {
+			return err
+		}
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: devproxy stop <name>")
+		}
+		name := fs.Arg(0)
+
+		reg, err := NewRegistry(*config)
+		if err != nil {
+			return fmt.Errorf("failed to load registry: %w", err)
+		}
+		launcher := NewLauncher(reg)
+		if err := launcher.Stop(name); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Stopped %s\n", name)
 		return nil
 
 	case "remove", "rm", "delete":

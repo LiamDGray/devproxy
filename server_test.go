@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDashboardRender(t *testing.T) {
@@ -150,3 +151,90 @@ func TestAPIAllocEndpoint(t *testing.T) {
 		t.Errorf("expected url 'http://dynamic-app.localhost:8000', got '%s'", res.URL)
 	}
 }
+
+func TestAPILaunchAndStop(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+
+	testPort := getFreeTestPort(t)
+	_ = reg.Upsert(RouteEntry{
+		Name:      "api-controlled-app",
+		Port:      testPort,
+		LaunchCmd: fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
+	})
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// 1. POST /api/routes/api-controlled-app/launch
+	reqLaunch := httptest.NewRequest("POST", "http://localhost:8000/api/routes/api-controlled-app/launch", nil)
+	wLaunch := httptest.NewRecorder()
+	handler.ServeHTTP(wLaunch, reqLaunch)
+
+	if wLaunch.Result().StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from launch, got %d", wLaunch.Result().StatusCode)
+	}
+
+	// Wait up to 3s for health
+	for i := 0; i < 30; i++ {
+		if checkServiceHealth(testPort, "/") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !checkServiceHealth(testPort, "/") {
+		t.Fatalf("service did not become healthy after API launch")
+	}
+
+	// 2. POST /api/routes/api-controlled-app/stop
+	reqStop := httptest.NewRequest("POST", "http://localhost:8000/api/routes/api-controlled-app/stop", nil)
+	wStop := httptest.NewRecorder()
+	handler.ServeHTTP(wStop, reqStop)
+
+	if wStop.Result().StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from stop, got %d", wStop.Result().StatusCode)
+	}
+
+	for i := 0; i < 30; i++ {
+		if !checkServiceHealth(testPort, "/") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if checkServiceHealth(testPort, "/") {
+		t.Errorf("service is still healthy after API stop")
+	}
+}
+
+func TestOnDemandLaunchSplash(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+
+	testPort := getFreeTestPort(t)
+	_ = reg.Upsert(RouteEntry{
+		Name:        "ondemand-app",
+		Port:        testPort,
+		Description: "Auto waking app",
+		LaunchCmd:   fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
+	})
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// App is initially offline -> request should trigger launch and return splash screen
+	req := httptest.NewRequest("GET", "http://ondemand-app.localhost:8000/", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	resp := w.Result()
+	body, _ := io.ReadAll(resp.Body)
+	bodyStr := string(body)
+
+	if !strings.Contains(bodyStr, "Starting ondemand-app") {
+		t.Errorf("expected splash screen to contain 'Starting ondemand-app', got: %s", bodyStr)
+	}
+
+	// Clean up by stopping
+	_ = handler.launcher.Stop("ondemand-app")
+}
+

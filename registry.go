@@ -21,6 +21,9 @@ type RouteEntry struct {
 	Port        int       `json:"port"`
 	Description string    `json:"description,omitempty"`
 	HealthPath  string    `json:"health_path,omitempty"`
+	LaunchCmd   string    `json:"launch_cmd,omitempty"`
+	LaunchDir   string    `json:"launch_dir,omitempty"`
+	StopCmd     string    `json:"stop_cmd,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
@@ -218,37 +221,55 @@ func (r *Registry) Allocate(rawName, description, healthPath string) (RouteEntry
 	return entry, nil
 }
 
-func (r *Registry) Register(rawName string, port int, description, healthPath string) error {
-	name := sanitizeName(rawName)
+func (r *Registry) Upsert(entry RouteEntry) error {
+	name := sanitizeName(entry.Name)
 	if name == "" {
 		return fmt.Errorf("invalid route name")
 	}
-	if port <= 0 || port > 65535 {
-		return fmt.Errorf("invalid port %d", port)
+	if entry.Port <= 0 || entry.Port > 65535 {
+		return fmt.Errorf("invalid port %d", entry.Port)
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	now := time.Now()
-	entry, found := r.routes[name]
+	existing, found := r.routes[name]
 	if !found {
-		entry = RouteEntry{
+		existing = RouteEntry{
 			Name:      name,
 			CreatedAt: now,
 		}
 	}
-	entry.Port = port
-	if description != "" {
-		entry.Description = description
+	existing.Port = entry.Port
+	if entry.Description != "" {
+		existing.Description = entry.Description
 	}
-	if healthPath != "" {
-		entry.HealthPath = healthPath
+	if entry.HealthPath != "" {
+		existing.HealthPath = entry.HealthPath
 	}
-	entry.UpdatedAt = now
+	if entry.LaunchCmd != "" {
+		existing.LaunchCmd = entry.LaunchCmd
+	}
+	if entry.LaunchDir != "" {
+		existing.LaunchDir = entry.LaunchDir
+	}
+	if entry.StopCmd != "" {
+		existing.StopCmd = entry.StopCmd
+	}
+	existing.UpdatedAt = now
 
-	r.routes[name] = entry
+	r.routes[name] = existing
 	return r.saveLocked()
+}
+
+func (r *Registry) Register(rawName string, port int, description, healthPath string) error {
+	return r.Upsert(RouteEntry{
+		Name:        rawName,
+		Port:        port,
+		Description: description,
+		HealthPath:  healthPath,
+	})
 }
 
 func (r *Registry) Remove(rawName string) error {

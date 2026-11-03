@@ -136,3 +136,54 @@ func TestExternalFileModificationReload(t *testing.T) {
 	}
 }
 
+func TestUpsertWithLaunchConfig(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create registry: %v", err)
+	}
+
+	err = reg.Upsert(RouteEntry{
+		Name:        "sillytavern",
+		Port:        18012,
+		Description: "SillyTavern LLM UI",
+		HealthPath:  "/",
+		LaunchCmd:   "node server.js",
+		LaunchDir:   "/home/liam/src/SillyTavern",
+		StopCmd:     "pkill -f 'node server.js'",
+	})
+	if err != nil {
+		t.Fatalf("failed to upsert route: %v", err)
+	}
+
+	entry, found := reg.Get("sillytavern")
+	if !found {
+		t.Fatalf("expected sillytavern to exist")
+	}
+	if entry.LaunchCmd != "node server.js" {
+		t.Errorf("expected LaunchCmd 'node server.js', got %q", entry.LaunchCmd)
+	}
+	if entry.LaunchDir != "/home/liam/src/SillyTavern" {
+		t.Errorf("expected LaunchDir '/home/liam/src/SillyTavern', got %q", entry.LaunchDir)
+	}
+	if entry.StopCmd != "pkill -f 'node server.js'" {
+		t.Errorf("expected StopCmd 'pkill -f 'node server.js'', got %q", entry.StopCmd)
+	}
+
+	// Reload from file to verify JSON serialization
+	reg2, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to reload registry: %v", err)
+	}
+	loaded, found := reg2.Get("sillytavern")
+	if !found {
+		t.Fatalf("expected sillytavern after reload")
+	}
+	if loaded.LaunchCmd != "node server.js" || loaded.LaunchDir != "/home/liam/src/SillyTavern" {
+		t.Errorf("loaded entry mismatch: %+v", loaded)
+	}
+}
+
+

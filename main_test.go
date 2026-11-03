@@ -59,3 +59,40 @@ func TestCLIOperations(t *testing.T) {
 		t.Errorf("expected cli-test-app to be removed from list")
 	}
 }
+
+func TestCLILaunchOptions(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+
+	var out bytes.Buffer
+	err := runCLI([]string{
+		"register", "launchable-app", "18090",
+		"--desc", "App with launcher",
+		"--launch", "echo hello",
+		"--dir", tmpDir,
+		"--stop", "echo stopped",
+		"--config", configPath,
+	}, &out)
+	if err != nil {
+		t.Fatalf("runCLI register failed: %v", err)
+	}
+
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to open registry: %v", err)
+	}
+	entry, found := reg.Get("launchable-app")
+	if !found {
+		t.Fatalf("expected launchable-app to exist")
+	}
+	if entry.LaunchCmd != "echo hello" {
+		t.Errorf("expected LaunchCmd 'echo hello', got %q", entry.LaunchCmd)
+	}
+	if entry.LaunchDir != tmpDir {
+		t.Errorf("expected LaunchDir %q, got %q", tmpDir, entry.LaunchDir)
+	}
+	if entry.StopCmd != "echo stopped" {
+		t.Errorf("expected StopCmd 'echo stopped', got %q", entry.StopCmd)
+	}
+}
+
