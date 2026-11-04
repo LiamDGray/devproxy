@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -510,6 +512,87 @@ func TestInspectRepoMetadata(t *testing.T) {
 		t.Errorf("expected CommitCount > 0 for subdirectory of git repo, got %d", metaSub.CommitCount)
 	}
 }
+
+func TestForwardAuthMiddleware(t *testing.T) {
+	// 1. Mock backend app
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("Hello from protected app! Path=" + r.URL.Path))
+	}))
+	defer backend.Close()
+
+	var backendPort int
+	backendURL, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatalf("failed to parse backend URL: %v", err)
+	}
+	backendPort, err = strconv.Atoi(backendURL.Port())
+	if err != nil {
+		t.Fatalf("failed to parse backend port: %v", err)
+	}
+
+	// 2. Mock forward_auth server
+	authServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := r.URL.Query().Get("token")
+		origURI := r.Header.Get("X-Original-URI")
+
+		if token == "valid-123" && strings.HasPrefix(origURI, "/protected") {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("forbidden by mock auth"))
+	}))
+	defer authServer.Close()
+
+	// 3. Setup registry with forward_auth on route
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create registry: %v", err)
+	}
+
+	entry := RouteEntry{
+		Name:        "protected",
+		Port:        backendPort,
+		ForwardAuth: authServer.URL + "/verify",
+	}
+	if err := reg.Upsert(entry); err != nil {
+		t.Fatalf("failed to save entry: %v", err)
+	}
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// Test Case A: Request without token -> should be rejected with 403 Forbidden
+	req := httptest.NewRequest("GET", "http://localhost:8000/protected/demo", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("expected 403 Forbidden without token, got %d", w.Code)
+	}
+
+	// Test Case B: Request with invalid token -> should be rejected with 403 Forbidden
+	req = httptest.NewRequest("GET", "http://localhost:8000/protected/demo?token=wrong-token", nil)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("expected 403 Forbidden with invalid token, got %d", w.Code)
+	}
+
+	// Test Case C: Request with valid token via path prefix -> should succeed with 200 OK
+	req = httptest.NewRequest("GET", "http://localhost:8000/protected/demo?token=valid-123", nil)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200 OK with valid token, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "Hello from protected app!") {
+		t.Errorf("expected backend response, got %s", w.Body.String())
+	}
+}
+
 
 
 

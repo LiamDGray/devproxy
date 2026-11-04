@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -134,7 +135,82 @@ func checkServiceHealth(port int, healthPath string) bool {
 	return resp.StatusCode >= 200 && resp.StatusCode < 400
 }
 
+func (h *ProxyHandler) executeForwardAuth(w http.ResponseWriter, r *http.Request, forwardAuthURL, origURI string) bool {
+	// Parse forward auth target
+	authURL, err := url.Parse(forwardAuthURL)
+	if err != nil {
+		http.Error(w, "Invalid forward_auth configuration", http.StatusInternalServerError)
+		return false
+	}
+
+	// Forward query parameters, prioritizing token
+	q := authURL.Query()
+	for k, v := range r.URL.Query() {
+		for _, val := range v {
+			q.Add(k, val)
+		}
+	}
+	authURL.RawQuery = q.Encode()
+
+	authReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, authURL.String(), nil)
+	if err != nil {
+		http.Error(w, "Failed to create auth request", http.StatusInternalServerError)
+		return false
+	}
+
+	// Pass original metadata
+	authReq.Header.Set("X-Original-URI", origURI)
+	authReq.Header.Set("X-Original-Method", r.Method)
+	if token := r.URL.Query().Get("token"); token != "" {
+		authReq.Header.Set("X-Original-Token", token)
+	}
+
+	// Propagate caller and upstream auth headers
+	headersToForward := []string{
+		"CF-Connecting-IP",
+		"X-Forwarded-For",
+		"X-Worker-Secret",
+		"Cf-Access-Jwt-Assertion",
+		"X-Admin-Key",
+		"Authorization",
+		"Cookie",
+	}
+	for _, hdr := range headersToForward {
+		if val := r.Header.Get(hdr); val != "" {
+			authReq.Header.Set(hdr, val)
+		}
+	}
+
+	client := http.Client{
+		Timeout: 5 * time.Second,
+	}
+	resp, err := client.Do(authReq)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Authentication upstream error: %v", err), http.StatusBadGateway)
+		return false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusOK {
+		return true
+	}
+
+	// Forward rejection status, headers, and body
+	for k, vv := range resp.Header {
+		for _, v := range vv {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+	return false
+}
+
 func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	origURI := r.URL.RequestURI()
+	if origURI == "" {
+		origURI = r.URL.String()
+	}
 	subdomain := h.extractSubdomain(r.Host)
 
 	// Support path-prefix routing when accessing by IP or root node (e.g. /chat or /chat/message)
@@ -168,6 +244,12 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 <p><a href="http://localhost:%d/" style="color:#818cf8;">← Back to DevProxy Directory</a></p>
 </body></html>`, template.HTMLEscapeString(subdomain), template.HTMLEscapeString(subdomain), template.HTMLEscapeString(subdomain), h.listenPort)
 			return
+		}
+
+		if entry.ForwardAuth != "" {
+			if !h.executeForwardAuth(w, r, entry.ForwardAuth, origURI) {
+				return
+			}
 		}
 
 		isBrowserRoot := (r.URL.Path == "/" || r.URL.Path == "/__readme" || r.URL.Path == "/__docs") &&

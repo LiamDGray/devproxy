@@ -25,6 +25,7 @@ type RouteEntry struct {
 	LaunchDir   string    `json:"launch_dir,omitempty"`
 	StopCmd     string    `json:"stop_cmd,omitempty"`
 	NoFrontend  bool      `json:"no_frontend,omitempty"`
+	ForwardAuth string    `json:"forward_auth,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
@@ -257,6 +258,9 @@ func (r *Registry) Upsert(entry RouteEntry) error {
 	}
 	if entry.StopCmd != "" {
 		existing.StopCmd = entry.StopCmd
+	}
+	if entry.ForwardAuth != "" {
+		existing.ForwardAuth = entry.ForwardAuth
 	}
 	existing.NoFrontend = entry.NoFrontend
 	existing.UpdatedAt = now
