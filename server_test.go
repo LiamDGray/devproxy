@@ -96,6 +96,45 @@ func TestSubdomainReverseProxy(t *testing.T) {
 	}
 }
 
+func TestTailscaleAndHostPrefixRouting(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("Upstream Tailscale OK"))
+	}))
+	defer upstream.Close()
+
+	var upstreamPort int
+	_, _ = fmt.Sscanf(upstream.URL, "http://127.0.0.1:%d", &upstreamPort)
+
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+	_ = reg.Register("chat", upstreamPort, "Chat App", "/health")
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// 1. Test standard MagicDNS domain prefix: chat.p51.tailf00278.ts.net
+	req1 := httptest.NewRequest("GET", "http://chat.p51.tailf00278.ts.net/message", nil)
+	w1 := httptest.NewRecorder()
+	handler.ServeHTTP(w1, req1)
+	if w1.Result().StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for chat.p51.tailf00278.ts.net, got %d", w1.Result().StatusCode)
+	}
+
+	// 2. Test path-prefix routing when accessing by IP or root MagicDNS node:
+	// e.g. http://100.123.16.82/chat/ or http://p51.tailf00278.ts.net/chat/
+	req2 := httptest.NewRequest("GET", "http://p51.tailf00278.ts.net/chat/message", nil)
+	w2 := httptest.NewRecorder()
+	handler.ServeHTTP(w2, req2)
+	if w2.Result().StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for /chat/ on MagicDNS root, got %d", w2.Result().StatusCode)
+	}
+	body2, _ := io.ReadAll(w2.Result().Body)
+	if string(body2) != "Upstream Tailscale OK" {
+		t.Fatalf("expected upstream response, got: %s", string(body2))
+	}
+}
+
 func TestSubdomainNotFound(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")

@@ -122,6 +122,24 @@ func checkServiceHealth(port int, healthPath string) bool {
 func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	subdomain := h.extractSubdomain(r.Host)
 
+	// Support path-prefix routing when accessing by IP or root node (e.g. /chat or /chat/message)
+	var pathPrefixRoute string
+	if subdomain == "" && r.URL.Path != "/" && !strings.HasPrefix(r.URL.Path, "/api/") {
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		if len(parts) > 0 && parts[0] != "" {
+			if _, found := h.reg.Get(parts[0]); found {
+				subdomain = parts[0]
+				pathPrefixRoute = "/" + parts[0]
+				// Rewrite path so upstream receives the subpath
+				newPath := strings.TrimPrefix(r.URL.Path, pathPrefixRoute)
+				if newPath == "" {
+					newPath = "/"
+				}
+				r.URL.Path = newPath
+			}
+		}
+	}
+
 	// Route to specific app if subdomain requested
 	if subdomain != "" {
 		entry, found := h.reg.Get(subdomain)
