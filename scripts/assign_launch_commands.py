@@ -132,6 +132,20 @@ SERVICE_SPECS: Dict[str, Dict[str, Any]] = {
         "health_path": "/",
         "no_frontend": True,
     },
+    "name-check": {
+        "launch_cmd": "podman start name-conflict-check",
+        "stop_cmd": "podman stop -t 2 name-conflict-check",
+        "launch_dir": "/home/liam/src/name-conflict-check",
+        "health_path": "/",
+        "no_frontend": True,
+    },
+    "token-auth": {
+        "launch_cmd": "podman start token-auth",
+        "stop_cmd": "podman stop -t 2 token-auth",
+        "launch_dir": "/home/liam/src/demo-gallery/token-auth-service",
+        "health_path": "/api/pending",
+        "no_frontend": True,
+    },
     "liamdgray": {
         "launch_cmd": "podman start liamdgray",
         "stop_cmd": "podman stop -t 2 liamdgray",

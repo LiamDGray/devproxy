@@ -12,6 +12,8 @@ def test_service_specs_has_deterministic_podman_commands():
     assert "sigstead" in SERVICE_SPECS
     assert "intersect" in SERVICE_SPECS
     assert "agent-debate" in SERVICE_SPECS
+    assert "name-check" in SERVICE_SPECS
+    assert "token-auth" in SERVICE_SPECS
     for name, spec in SERVICE_SPECS.items():
         assert "launch_cmd" in spec and spec["launch_cmd"], f"{name} missing launch_cmd"
         assert "stop_cmd" in spec and spec["stop_cmd"], f"{name} missing deterministic stop_cmd"
