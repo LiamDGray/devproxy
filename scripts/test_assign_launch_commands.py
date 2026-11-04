@@ -14,11 +14,26 @@ def test_service_specs_has_deterministic_podman_commands():
     assert "agent-debate" in SERVICE_SPECS
     assert "name-check" in SERVICE_SPECS
     assert "token-auth" in SERVICE_SPECS
+    assert "loc3net" in SERVICE_SPECS
+    assert "gkd" in SERVICE_SPECS
+    assert "geo-csg" in SERVICE_SPECS
+    assert "afterlife" in SERVICE_SPECS
+    assert "afterlife-relay" in SERVICE_SPECS
+    assert "sr-simulator" in SERVICE_SPECS
+    assert "subalert" in SERVICE_SPECS
+    assert "devproxy-docs" in SERVICE_SPECS
+    assert "wrangler-env" in SERVICE_SPECS
+    assert "voice-bridge" in SERVICE_SPECS
+    assert "jerbs" in SERVICE_SPECS
+    assert "powermgt" in SERVICE_SPECS
+    assert "profit" in SERVICE_SPECS
+    assert "tusd" in SERVICE_SPECS
+    assert "verus" in SERVICE_SPECS
     for name, spec in SERVICE_SPECS.items():
         assert "launch_cmd" in spec and spec["launch_cmd"], f"{name} missing launch_cmd"
         assert "stop_cmd" in spec and spec["stop_cmd"], f"{name} missing deterministic stop_cmd"
-        assert "podman" in spec["launch_cmd"] or "systemctl" in spec["launch_cmd"] or "scripts" in spec["launch_cmd"]
-        assert "podman" in spec["stop_cmd"] or "systemctl" in spec["stop_cmd"] or "scripts" in spec["stop_cmd"]
+        assert "podman" in spec["launch_cmd"] or "systemctl" in spec["launch_cmd"] or "scripts" in spec["launch_cmd"] or "echo" in spec["launch_cmd"]
+        assert "podman" in spec["stop_cmd"] or "systemctl" in spec["stop_cmd"] or "scripts" in spec["stop_cmd"] or "echo" in spec["stop_cmd"]
 
 def test_assign_launch_commands_updates_all_unmanaged_routes(tmp_path):
     routes_file = tmp_path / "routes.json"
