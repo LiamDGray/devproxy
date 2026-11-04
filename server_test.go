@@ -304,5 +304,80 @@ func TestRenderMarkdownWithMermaid(t *testing.T) {
 	testRenderMarkdownWithMermaid(t)
 }
 
+func TestDashboardContainsListViewAndSortableColumns(t *testing.T) {
+	regFile := filepath.Join(t.TempDir(), "routes.json")
+	reg, _ := NewRegistry(regFile)
+	_ = reg.Upsert(RouteEntry{
+		Name:        "test-app",
+		Port:        18099,
+		Description: "A test application",
+		LaunchDir:   t.TempDir(),
+	})
+
+	handler := NewProxyHandler(reg, 8000)
+	req := httptest.NewRequest("GET", "http://localhost:8000/", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	bodyStr := string(body)
+
+	// Verify view switcher and table elements exist
+	if !strings.Contains(bodyStr, `id="tableView"`) {
+		t.Errorf("expected dashboard to contain tableView element")
+	}
+	if !strings.Contains(bodyStr, `data-sort="first_commit"`) {
+		t.Errorf("expected dashboard to support sorting by first commit")
+	}
+	if !strings.Contains(bodyStr, `data-sort="mean_commit"`) {
+		t.Errorf("expected dashboard to support sorting by mean commit")
+	}
+	if !strings.Contains(bodyStr, `data-sort="last_commit"`) {
+		t.Errorf("expected dashboard to support sorting by last commit")
+	}
+	if !strings.Contains(bodyStr, `data-sort="kind"`) {
+		t.Errorf("expected dashboard to support sorting by category kind")
+	}
+}
+
+
+func TestInspectRepoMetadata(t *testing.T) {
+	// 1. Empty directory (none)
+	dirEmpty := t.TempDir()
+	metaEmpty := inspectRepoMetadata(dirEmpty, RouteEntry{Name: "empty", LaunchDir: dirEmpty})
+	if metaEmpty.Kind != "none" {
+		t.Errorf("expected kind 'none', got %s", metaEmpty.Kind)
+	}
+
+	// 2. Only README.md
+	dirReadme := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dirReadme, "README.md"), []byte("# Hello"), 0644)
+	metaReadme := inspectRepoMetadata(dirReadme, RouteEntry{Name: "readme-only", LaunchDir: dirReadme, NoFrontend: true})
+	if metaReadme.Kind != "readme_only" {
+		t.Errorf("expected kind 'readme_only', got %s", metaReadme.Kind)
+	}
+
+	// 3. MCP Server
+	dirMCP := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dirMCP, "server.mjs"), []byte("@modelcontextprotocol/sdk"), 0644)
+	metaMCP := inspectRepoMetadata(dirMCP, RouteEntry{Name: "my-mcp", Description: "Test MCP", LaunchDir: dirMCP, NoFrontend: true})
+	if metaMCP.Kind != "mcp" {
+		t.Errorf("expected kind 'mcp', got %s", metaMCP.Kind)
+	}
+
+	// 4. Interactive demo
+	dirDemo := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dirDemo, "index.html"), []byte("<h1>Demo</h1>"), 0644)
+	metaDemo := inspectRepoMetadata(dirDemo, RouteEntry{Name: "my-demo", LaunchDir: dirDemo})
+	if metaDemo.Kind != "interactive_demo" {
+		t.Errorf("expected kind 'interactive_demo', got %s", metaDemo.Kind)
+	}
+}
+
+
 
 

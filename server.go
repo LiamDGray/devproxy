@@ -10,9 +10,11 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -454,16 +456,166 @@ func renderMarkdownToHTML(input string) template.HTML {
 	return template.HTML(out.String())
 }
 
+type RepoMetadata struct {
+	Kind         string // "interactive_demo", "working_software", "mcp", "readme_only", "none"
+	KindLabel    string // UI friendly label
+	FirstCommit  int64  // Unix timestamp (0 if no git repo)
+	LastCommit   int64  // Unix timestamp (0 if no git repo)
+	MeanCommit   int64  // Unix timestamp (0 if no git repo)
+	FirstDateStr string // YYYY-MM-DD
+	LastDateStr  string // YYYY-MM-DD
+	MeanDateStr  string // YYYY-MM-DD
+	CommitCount  int
+}
+
+var (
+	repoMetaCacheMu sync.RWMutex
+	repoMetaCache   = make(map[string]RepoMetadata)
+)
+
+func inspectRepoMetadata(dir string, entry RouteEntry) RepoMetadata {
+	repoMetaCacheMu.RLock()
+	cached, ok := repoMetaCache[dir]
+	repoMetaCacheMu.RUnlock()
+	if ok && dir != "" {
+		return cached
+	}
+
+	meta := RepoMetadata{
+		Kind:      "none",
+		KindLabel: "None",
+	}
+
+	if dir == "" {
+		return meta
+	}
+
+	files, err := os.ReadDir(dir)
+	hasFiles := err == nil && len(files) > 0
+	hasReadme := false
+	hasHTML := false
+	hasMCPKeywords := false
+	hasCode := false
+
+	descLower := strings.ToLower(entry.Description)
+	nameLower := strings.ToLower(entry.Name)
+	if strings.Contains(descLower, "mcp") || strings.Contains(nameLower, "mcp") {
+		hasMCPKeywords = true
+	}
+
+	if hasFiles {
+		for _, f := range files {
+			fname := strings.ToLower(f.Name())
+			if strings.HasPrefix(fname, "readme") {
+				hasReadme = true
+			}
+			if strings.HasSuffix(fname, ".html") || fname == "public" || fname == "website" || fname == "gallery" || fname == "demo" {
+				hasHTML = true
+			}
+			if fname == "package.json" || fname == "pyproject.toml" || fname == "requirements.txt" || fname == "cargo.toml" || fname == "go.mod" || fname == "dockerfile" || strings.Contains(fname, "compose") {
+				hasCode = true
+			}
+			if !f.IsDir() && (strings.HasSuffix(fname, ".mjs") || strings.HasSuffix(fname, ".py") || strings.HasSuffix(fname, ".js") || strings.HasSuffix(fname, ".go")) {
+				if content, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil {
+					if strings.Contains(string(content), "modelcontextprotocol") || strings.Contains(string(content), "fastmcp") {
+						hasMCPKeywords = true
+					}
+				}
+			}
+		}
+	}
+
+	// Classify Kind
+	if hasHTML || (!entry.NoFrontend && entry.LaunchCmd != "") {
+		meta.Kind = "interactive_demo"
+		meta.KindLabel = "Interactive Demo"
+	} else if hasMCPKeywords {
+		meta.Kind = "mcp"
+		meta.KindLabel = "MCP Server"
+	} else if hasCode || entry.LaunchCmd != "" {
+		meta.Kind = "working_software"
+		meta.KindLabel = "Working Software"
+	} else if hasReadme {
+		meta.Kind = "readme_only"
+		meta.KindLabel = "README Only"
+	} else {
+		meta.Kind = "none"
+		meta.KindLabel = "None"
+	}
+
+	// Git commit inspection
+	gitDir := filepath.Join(dir, ".git")
+	if _, err := os.Stat(gitDir); err == nil {
+		cmd := exec.Command("git", "-C", dir, "log", "--format=%at")
+		if out, err := cmd.Output(); err == nil && len(out) > 0 {
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			var timestamps []int64
+			for _, line := range lines {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				if ts, err := strconv.ParseInt(line, 10, 64); err == nil && ts > 0 {
+					timestamps = append(timestamps, ts)
+				}
+			}
+
+			if len(timestamps) > 0 {
+				meta.CommitCount = len(timestamps)
+				first := timestamps[0]
+				last := timestamps[0]
+				var sum int64 = 0
+				for _, ts := range timestamps {
+					if ts < first {
+						first = ts
+					}
+					if ts > last {
+						last = ts
+					}
+					sum += ts
+				}
+				mean := sum / int64(len(timestamps))
+
+				meta.FirstCommit = first
+				meta.LastCommit = last
+				meta.MeanCommit = mean
+
+				meta.FirstDateStr = time.Unix(first, 0).Format("2006-01-02")
+				meta.LastDateStr = time.Unix(last, 0).Format("2006-01-02")
+				meta.MeanDateStr = time.Unix(mean, 0).Format("2006-01-02")
+			}
+		}
+	}
+
+	repoMetaCacheMu.Lock()
+	repoMetaCache[dir] = meta
+	repoMetaCacheMu.Unlock()
+
+	return meta
+}
+
 type DashboardItem struct {
-	Name        string
-	Port        int
-	Description string
-	URL         string
-	DirectURL   string
-	Healthy     bool
-	HasLauncher bool
-	NoFrontend  bool
-	UpdatedAt   string
+	Name         string
+	Port         int
+	Description  string
+	URL          string
+	DirectURL    string
+	Healthy      bool
+	HasLauncher  bool
+	NoFrontend   bool
+	UpdatedAt    string
+	LaunchCmd    string
+	StopCmd      string
+	LaunchDir    string
+	Kind         string
+	KindLabel    string
+	FirstCommit  int64
+	LastCommit   int64
+	MeanCommit   int64
+	FirstDateStr string
+	LastDateStr  string
+	MeanDateStr  string
+	CommitCount  int
 }
 
 func (h *ProxyHandler) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -481,16 +633,30 @@ func (h *ProxyHandler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		go func(e RouteEntry) {
 			defer wg.Done()
 			healthy := checkServiceHealth(e.Port, e.HealthPath)
+			meta := inspectRepoMetadata(e.LaunchDir, e)
+
 			item := DashboardItem{
-				Name:        e.Name,
-				Port:        e.Port,
-				Description: e.Description,
-				URL:         fmt.Sprintf("http://%s.localhost:%d", e.Name, h.listenPort),
-				DirectURL:   fmt.Sprintf("http://127.0.0.1:%d", e.Port),
-				Healthy:     healthy,
-				HasLauncher: e.LaunchCmd != "",
-				NoFrontend:  e.NoFrontend,
-				UpdatedAt:   e.UpdatedAt.Format("2006-01-02 15:04"),
+				Name:         e.Name,
+				Port:         e.Port,
+				Description:  e.Description,
+				URL:          fmt.Sprintf("http://%s.localhost:%d", e.Name, h.listenPort),
+				DirectURL:    fmt.Sprintf("http://127.0.0.1:%d", e.Port),
+				Healthy:      healthy,
+				HasLauncher:  e.LaunchCmd != "",
+				NoFrontend:   e.NoFrontend,
+				UpdatedAt:    e.UpdatedAt.Format("2006-01-02 15:04"),
+				LaunchCmd:    e.LaunchCmd,
+				StopCmd:      e.StopCmd,
+				LaunchDir:    e.LaunchDir,
+				Kind:         meta.Kind,
+				KindLabel:    meta.KindLabel,
+				FirstCommit:  meta.FirstCommit,
+				LastCommit:   meta.LastCommit,
+				MeanCommit:   meta.MeanCommit,
+				FirstDateStr: meta.FirstDateStr,
+				LastDateStr:  meta.LastDateStr,
+				MeanDateStr:  meta.MeanDateStr,
+				CommitCount:  meta.CommitCount,
 			}
 			itemsMu.Lock()
 			items = append(items, item)
@@ -537,16 +703,18 @@ const dashboardHTML = `<!DOCTYPE html>
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       padding: 2rem 1.5rem;
-      max-width: 1000px;
+      max-width: 1200px;
       margin: 0 auto;
     }
     header {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 2rem;
+      margin-bottom: 1.5rem;
       padding-bottom: 1rem;
       border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+      gap: 1rem;
     }
     h1 { font-size: 1.5rem; font-weight: 700; display: flex; align-items: center; gap: 0.6rem; }
     .badge {
@@ -556,6 +724,32 @@ const dashboardHTML = `<!DOCTYPE html>
       padding: 2px 8px;
       border-radius: 4px;
       font-weight: 600;
+    }
+    .view-controls {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+    .view-toggle {
+      display: flex;
+      background: #060911;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px;
+    }
+    .view-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      border-radius: 4px;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    .view-btn.active {
+      background: var(--primary);
+      color: #fff;
     }
     .service-grid {
       display: grid;
@@ -621,6 +815,20 @@ const dashboardHTML = `<!DOCTYPE html>
       padding: 2px 6px;
       border-radius: 4px;
     }
+    .kind-pill {
+      font-size: 0.7rem;
+      padding: 0.15rem 0.5rem;
+      border-radius: 4px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+    }
+    .kind-interactive_demo { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
+    .kind-working_software { background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
+    .kind-mcp { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .kind-readme_only { background: rgba(147, 51, 234, 0.2); color: #c084fc; border: 1px solid rgba(147, 51, 234, 0.4); }
+    .kind-none { background: rgba(148, 163, 184, 0.15); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3); }
+
     .btn {
       padding: 4px 10px;
       border-radius: 4px;
@@ -663,6 +871,51 @@ const dashboardHTML = `<!DOCTYPE html>
       align-items: center;
       gap: 6px;
     }
+
+    /* Table view */
+    .table-container {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow-x: auto;
+      margin-bottom: 2rem;
+      display: none;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+      text-align: left;
+    }
+    th {
+      background: #0a0f1c;
+      color: var(--text);
+      font-weight: 600;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    th:hover {
+      background: #111a2e;
+      color: var(--primary);
+    }
+    th .sort-arrow {
+      font-size: 0.75rem;
+      margin-left: 4px;
+      color: var(--muted);
+    }
+    td {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      vertical-align: middle;
+      color: var(--text);
+    }
+    tr:hover td {
+      background: rgba(99, 102, 241, 0.04);
+    }
+
     .instructions {
       background: var(--card-bg);
       border: 1px solid var(--border);
@@ -689,17 +942,26 @@ const dashboardHTML = `<!DOCTYPE html>
 <body>
   <header>
     <h1>🌐 DevProxy Directory <span class="badge">:{{.ListenPort}}</span></h1>
-    <span style="font-size: 0.85rem; color: var(--muted);">{{.TotalCount}} service(s) registered</span>
+    <div class="view-controls">
+      <span style="font-size: 0.85rem; color: var(--muted);">{{.TotalCount}} service(s)</span>
+      <div class="view-toggle">
+        <button class="view-btn active" id="btnGrid" onclick="switchView('grid')">Tiles</button>
+        <button class="view-btn" id="btnTable" onclick="switchView('table')">List Table</button>
+      </div>
+    </div>
   </header>
 
   {{if .Services}}
-  <div class="service-grid">
+  <!-- Tile Grid View -->
+  <div class="service-grid" id="gridView">
     {{range .Services}}
     <div class="service-card">
       <div class="card-header">
         <a href="{{.URL}}" class="service-name" target="_blank">{{.Name}}</a>
-        {{if .NoFrontend}}<span style="font-size: 0.7rem; background: rgba(147, 51, 234, 0.2); color: #c084fc; border: 1px solid rgba(147, 51, 234, 0.4); padding: 0.1rem 0.4rem; border-radius: 4px; margin-left: 0.4rem;">Docs 📖</span>{{end}}
-        <span class="status-dot {{if .Healthy}}status-healthy{{else}}status-down{{end}}" title="{{if .Healthy}}Online (Healthy){{else}}Offline / Unreachable{{end}}"></span>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <span class="kind-pill kind-{{.Kind}}">{{.KindLabel}}</span>
+          <span class="status-dot {{if .Healthy}}status-healthy{{else}}status-down{{end}}" title="{{if .Healthy}}Online (Healthy){{else}}Offline / Unreachable{{end}}"></span>
+        </div>
       </div>
       <div class="service-desc">
         {{if .Description}}{{.Description}}{{else}}Local development service{{end}}
@@ -719,6 +981,77 @@ const dashboardHTML = `<!DOCTYPE html>
     </div>
     {{end}}
   </div>
+
+  <!-- List Table View -->
+  <div class="table-container" id="tableView">
+    <table id="servicesTable">
+      <thead>
+        <tr>
+          <th data-sort="name">Service <span class="sort-arrow">↕</span></th>
+          <th data-sort="status">Status <span class="sort-arrow">↕</span></th>
+          <th data-sort="kind">Category / Type <span class="sort-arrow">↕</span></th>
+          <th data-sort="port">Port <span class="sort-arrow">↕</span></th>
+          <th data-sort="first_commit">First Commit <span class="sort-arrow">↕</span></th>
+          <th data-sort="mean_commit" title="Commit Volume Weighted Average">Mean Commit <span class="sort-arrow">↕</span></th>
+          <th data-sort="last_commit">Last Commit <span class="sort-arrow">↕</span></th>
+          <th>Description</th>
+          <th style="text-align: right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Services}}
+        <tr data-name="{{.Name}}"
+            data-status="{{if .Healthy}}1{{else}}0{{end}}"
+            data-kind="{{.Kind}}"
+            data-port="{{.Port}}"
+            data-first_commit="{{.FirstCommit}}"
+            data-mean_commit="{{.MeanCommit}}"
+            data-last_commit="{{.LastCommit}}">
+          <td>
+            <a href="{{.URL}}" style="font-weight: 600; color: #fff; text-decoration: none;" target="_blank">{{.Name}}</a>
+          </td>
+          <td>
+            <span style="display: inline-flex; align-items: center; gap: 6px;">
+              <span class="status-dot {{if .Healthy}}status-healthy{{else}}status-down{{end}}"></span>
+              <span style="font-size: 0.8rem; color: {{if .Healthy}}#10b981{{else}}#ef4444{{end}};">
+                {{if .Healthy}}Online{{else}}Offline{{end}}
+              </span>
+            </span>
+          </td>
+          <td>
+            <span class="kind-pill kind-{{.Kind}}">{{.KindLabel}}</span>
+          </td>
+          <td>
+            <span class="port-tag">127.0.0.1:{{.Port}}</span>
+          </td>
+          <td style="font-family: monospace; font-size: 0.8rem; color: var(--muted);">
+            {{if .FirstDateStr}}{{.FirstDateStr}}{{else}}—{{end}}
+          </td>
+          <td style="font-family: monospace; font-size: 0.8rem; color: #818cf8;">
+            {{if .MeanDateStr}}{{.MeanDateStr}}{{else}}—{{end}}
+          </td>
+          <td style="font-family: monospace; font-size: 0.8rem; color: var(--muted);">
+            {{if .LastDateStr}}{{.LastDateStr}}{{else}}—{{end}}
+          </td>
+          <td style="color: var(--muted); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            {{if .Description}}{{.Description}}{{else}}—{{end}}
+          </td>
+          <td style="text-align: right;">
+            <div class="btn-group" style="justify-content: flex-end;">
+              {{if .Healthy}}
+                <a href="{{.URL}}" class="btn btn-open" target="_blank">{{if .NoFrontend}}Docs ↗{{else}}Open ↗{{end}}</a>
+                {{if .HasLauncher}}<button class="btn btn-stop" onclick="stopService('{{.Name}}', this)">Stop</button>{{end}}
+              {{else}}
+                {{if .HasLauncher}}<button class="btn btn-launch" onclick="launchService('{{.Name}}', this)">▶ Launch</button>{{end}}
+                <a href="{{.URL}}" class="btn btn-open-dim" target="_blank">{{if .NoFrontend}}Docs ↗{{else}}Open ↗{{end}}</a>
+              {{end}}
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
   {{else}}
   <div class="empty-state">
     <p>No services registered yet.</p>
@@ -732,6 +1065,87 @@ const dashboardHTML = `<!DOCTYPE html>
   </div>
 
   <script>
+    function switchView(mode) {
+      const grid = document.getElementById('gridView');
+      const table = document.getElementById('tableView');
+      const btnGrid = document.getElementById('btnGrid');
+      const btnTable = document.getElementById('btnTable');
+
+      if (mode === 'table') {
+        grid.style.display = 'none';
+        table.style.display = 'block';
+        btnGrid.classList.remove('active');
+        btnTable.classList.add('active');
+        localStorage.setItem('devproxy_view', 'table');
+      } else {
+        grid.style.display = 'grid';
+        table.style.display = 'none';
+        btnGrid.classList.add('active');
+        btnTable.classList.remove('active');
+        localStorage.setItem('devproxy_view', 'grid');
+      }
+    }
+
+    // Restore saved view preference
+    if (localStorage.getItem('devproxy_view') === 'table') {
+      switchView('table');
+    }
+
+    // Table sorting logic
+    let currentSort = { col: null, asc: true };
+    document.querySelectorAll('#servicesTable th[data-sort]').forEach(th => {
+      th.addEventListener('click', () => {
+        const col = th.getAttribute('data-sort');
+        if (currentSort.col === col) {
+          currentSort.asc = !currentSort.asc;
+        } else {
+          currentSort.col = col;
+          currentSort.asc = true;
+        }
+        sortTable(col, currentSort.asc);
+        updateSortArrows(th, currentSort.asc);
+      });
+    });
+
+    function sortTable(column, asc) {
+      const tbody = document.querySelector('#servicesTable tbody');
+      const rows = Array.from(tbody.querySelectorAll('tr'));
+
+      rows.sort((a, b) => {
+        let valA = a.getAttribute('data-' + column) || '';
+        let valB = b.getAttribute('data-' + column) || '';
+
+        // Numeric comparison for ports and timestamps
+        if (['port', 'first_commit', 'mean_commit', 'last_commit', 'status'].includes(column)) {
+          const numA = parseInt(valA, 10) || 0;
+          const numB = parseInt(valB, 10) || 0;
+          return asc ? numA - numB : numB - numA;
+        }
+
+        // Categorical sort ranking for kind
+        if (column === 'kind') {
+          const rank = { 'interactive_demo': 1, 'working_software': 2, 'mcp': 3, 'readme_only': 4, 'none': 5 };
+          const rA = rank[valA] || 9;
+          const rB = rank[valB] || 9;
+          return asc ? rA - rB : rB - rA;
+        }
+
+        return asc ? valA.localeCompare(valB) : valB.localeCompare(valA);
+      });
+
+      rows.forEach(r => tbody.appendChild(r));
+    }
+
+    function updateSortArrows(activeTh, asc) {
+      document.querySelectorAll('#servicesTable th .sort-arrow').forEach(span => {
+        span.textContent = '↕';
+      });
+      const arrow = activeTh.querySelector('.sort-arrow');
+      if (arrow) {
+        arrow.textContent = asc ? '↑' : '↓';
+      }
+    }
+
     async function launchService(name, btn) {
       btn.disabled = true;
       btn.innerText = "Launching...";
