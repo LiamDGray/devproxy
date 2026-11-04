@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -375,6 +376,25 @@ func TestInspectRepoMetadata(t *testing.T) {
 	metaDemo := inspectRepoMetadata(dirDemo, RouteEntry{Name: "my-demo", LaunchDir: dirDemo})
 	if metaDemo.Kind != "interactive_demo" {
 		t.Errorf("expected kind 'interactive_demo', got %s", metaDemo.Kind)
+	}
+
+	// 5. Git repo in parent directory (subdirectory inspection)
+	gitRepo := t.TempDir()
+	cmdInit := exec.Command("git", "-C", gitRepo, "init")
+	if err := cmdInit.Run(); err != nil {
+		t.Fatalf("failed to init git repo: %v", err)
+	}
+	_ = exec.Command("git", "-C", gitRepo, "config", "user.email", "test@test.com").Run()
+	_ = exec.Command("git", "-C", gitRepo, "config", "user.name", "Tester").Run()
+	subDir := filepath.Join(gitRepo, "service")
+	_ = os.MkdirAll(subDir, 0755)
+	_ = os.WriteFile(filepath.Join(subDir, "file.txt"), []byte("content"), 0644)
+	_ = exec.Command("git", "-C", gitRepo, "add", ".").Run()
+	_ = exec.Command("git", "-C", gitRepo, "commit", "-m", "init").Run()
+
+	metaSub := inspectRepoMetadata(subDir, RouteEntry{Name: "sub-service", LaunchDir: subDir})
+	if metaSub.CommitCount == 0 {
+		t.Errorf("expected CommitCount > 0 for subdirectory of git repo, got %d", metaSub.CommitCount)
 	}
 }
 

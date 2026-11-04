@@ -544,8 +544,8 @@ func inspectRepoMetadata(dir string, entry RouteEntry) RepoMetadata {
 	}
 
 	// Git commit inspection
-	gitDir := filepath.Join(dir, ".git")
-	if _, err := os.Stat(gitDir); err == nil {
+	cmdCheck := exec.Command("git", "-C", dir, "rev-parse", "--git-dir")
+	if err := cmdCheck.Run(); err == nil {
 		cmd := exec.Command("git", "-C", dir, "log", "--format=%at")
 		if out, err := cmd.Output(); err == nil && len(out) > 0 {
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
