@@ -1,0 +1,13 @@
+[Unit]
+Description=DevProxy Local Development Reverse Proxy & Port Allocator
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/go/bin/devproxy serve --bind 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=3s
+Environment=PATH=%h/go/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target
