@@ -42,8 +42,9 @@ func TestDashboardRender(t *testing.T) {
 	if !strings.Contains(bodyStr, "Perchance Studio") {
 		t.Errorf("dashboard missing 'Perchance Studio'")
 	}
-	if !strings.Contains(bodyStr, "http://perchance.localhost:8000") {
-		t.Errorf("dashboard missing link to perchance.localhost:8000")
+	// Universal origin-relative link
+	if !strings.Contains(bodyStr, `href="/perchance"`) {
+		t.Errorf("dashboard missing universal relative link /perchance")
 	}
 	if !strings.Contains(bodyStr, "Autolith Bridge") {
 		t.Errorf("dashboard missing 'Autolith Bridge'")
@@ -65,11 +66,10 @@ func TestDashboardAdaptiveURLsForTailscaleAndIP(t *testing.T) {
 	bodyIP, _ := io.ReadAll(wIP.Result().Body)
 	bodyIPStr := string(bodyIP)
 
-	if !strings.Contains(bodyIPStr, `href="http://100.123.16.82:8000/mychat"`) &&
-		!strings.Contains(bodyIPStr, `href="/mychat"`) {
-		t.Errorf("dashboard accessed via IP should provide path-prefix link or host IP link, got: %s", bodyIPStr)
+	if !strings.Contains(bodyIPStr, `href="/mychat"`) {
+		t.Errorf("dashboard accessed via IP should provide origin-relative /mychat link, got: %s", bodyIPStr)
 	}
-	if strings.Contains(bodyIPStr, "http://mychat.localhost:8000") {
+	if strings.Contains(bodyIPStr, "http://mychat.localhost") {
 		t.Errorf("dashboard accessed via IP should not output unresolvable *.localhost links")
 	}
 
@@ -80,9 +80,8 @@ func TestDashboardAdaptiveURLsForTailscaleAndIP(t *testing.T) {
 	bodyTS, _ := io.ReadAll(wTS.Result().Body)
 	bodyTSStr := string(bodyTS)
 
-	if !strings.Contains(bodyTSStr, `href="https://p51.tailf00278.ts.net/mychat"`) &&
-		!strings.Contains(bodyTSStr, `href="/mychat"`) {
-		t.Errorf("dashboard accessed via MagicDNS should provide relative /mychat or https MagicDNS links, got: %s", bodyTSStr)
+	if !strings.Contains(bodyTSStr, `href="/mychat"`) {
+		t.Errorf("dashboard accessed via MagicDNS should provide origin-relative /mychat link, got: %s", bodyTSStr)
 	}
 }
 

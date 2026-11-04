@@ -642,16 +642,6 @@ func (h *ProxyHandler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		return routes[i].Name < routes[j].Name
 	})
 
-	// Detect host context: localhost vs IP vs Tailscale MagicDNS
-	rawHost := r.Host
-	hostOnly, _, err := net.SplitHostPort(rawHost)
-	if err != nil {
-		hostOnly = rawHost
-	}
-	hostOnly = strings.TrimSpace(hostOnly)
-
-	isLocalhost := hostOnly == "localhost" || hostOnly == "127.0.0.1" || strings.HasSuffix(hostOnly, ".localhost")
-
 	var items []DashboardItem
 	var wg sync.WaitGroup
 	itemsMu := sync.Mutex{}
@@ -663,20 +653,10 @@ func (h *ProxyHandler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			healthy := checkServiceHealth(e.Port, e.HealthPath)
 			meta := inspectRepoMetadata(e.LaunchDir, e)
 
-			// Generate adaptive URL:
-			// If accessed from localhost: http://<name>.localhost:<port>
-			// If accessed via Tailscale MagicDNS / IP (e.g. from phone): use path prefix /<name> or direct host URL
-			var itemURL string
-			if isLocalhost {
-				itemURL = fmt.Sprintf("http://%s.localhost:%d", e.Name, h.listenPort)
-			} else {
-				// Adaptive scheme and path-prefix
-				scheme := "http"
-				if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-					scheme = "https"
-				}
-				itemURL = fmt.Sprintf("%s://%s/%s", scheme, rawHost, e.Name)
-			}
+			// Universal origin-relative URL:
+			// Works identically whether accessed via http://localhost:8000,
+			// http://100.123.16.82:8000, https://p51.tailf00278.ts.net, or any custom proxy/LAN IP.
+			itemURL := "/" + e.Name
 
 			item := DashboardItem{
 				Name:         e.Name,
