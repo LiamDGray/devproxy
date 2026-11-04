@@ -288,4 +288,21 @@ func TestNoFrontendServiceRendersReadme(t *testing.T) {
 	}
 }
 
+func testRenderMarkdownWithMermaid(t *testing.T) {
+	md := "# Service Architecture\n\n```mermaid\ngraph TD;\n    A-->B;\n```\n\nSome text."
+	htmlOutput := string(renderMarkdownToHTML(md))
+
+	if !strings.Contains(htmlOutput, `class="mermaid"`) {
+		t.Errorf("expected HTML to contain mermaid div, got: %s", htmlOutput)
+	}
+	if !strings.Contains(htmlOutput, "graph TD;\n    A-->B;") {
+		t.Errorf("expected HTML to contain mermaid code, got: %s", htmlOutput)
+	}
+}
+
+func TestRenderMarkdownWithMermaid(t *testing.T) {
+	testRenderMarkdownWithMermaid(t)
+}
+
+
 

@@ -323,6 +323,7 @@ func renderMarkdownToHTML(input string) template.HTML {
 	lines := strings.Split(input, "\n")
 	var out strings.Builder
 	inCode := false
+	isMermaid := false
 	inList := false
 
 	flushList := func() {
@@ -355,18 +356,36 @@ func renderMarkdownToHTML(input string) template.HTML {
 		if strings.HasPrefix(trimmed, "```") {
 			flushList()
 			if inCode {
-				out.WriteString("</code></pre>\n")
+				if isMermaid {
+					out.WriteString("</div>\n")
+					isMermaid = false
+				} else {
+					out.WriteString("</code></pre>\n")
+				}
 				inCode = false
 			} else {
 				inCode = true
-				out.WriteString(`<pre style="background:#0f172a;border:1px solid #334155;border-radius:8px;padding:1rem;overflow-x:auto;margin:1rem 0;color:#e2e8f0;font-family:monospace;font-size:0.9rem;"><code>`)
+				lang := strings.TrimPrefix(trimmed, "```")
+				lang = strings.TrimSpace(strings.ToLower(lang))
+				if lang == "mermaid" {
+					isMermaid = true
+					out.WriteString(`<div class="mermaid" style="background:#0f172a;border:1px solid #334155;border-radius:8px;padding:1.5rem;margin:1.5rem 0;display:flex;justify-content:center;">`)
+				} else {
+					isMermaid = false
+					out.WriteString(`<pre style="background:#0f172a;border:1px solid #334155;border-radius:8px;padding:1rem;overflow-x:auto;margin:1rem 0;color:#e2e8f0;font-family:monospace;font-size:0.9rem;"><code>`)
+				}
 			}
 			continue
 		}
 
 		if inCode {
-			out.WriteString(html.EscapeString(line))
-			out.WriteString("\n")
+			if isMermaid {
+				out.WriteString(line)
+				out.WriteString("\n")
+			} else {
+				out.WriteString(html.EscapeString(line))
+				out.WriteString("\n")
+			}
 			continue
 		}
 
@@ -982,6 +1001,10 @@ const readmeHTML = `<!DOCTYPE html>
       Rendered automatically by <strong>DevProxy</strong> from <code>{{.LaunchDir}}/README.md</code>
     </div>
   </div>
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({ startOnLoad: true, theme: 'dark' });
+  </script>
 </body>
 </html>`
 
