@@ -78,6 +78,21 @@ func (h *ProxyHandler) getReverseProxy(targetPort int) *httputil.ReverseProxy {
 	return p
 }
 
+type redirectRewriter struct {
+	http.ResponseWriter
+	prefix string
+}
+
+func (rw *redirectRewriter) WriteHeader(statusCode int) {
+	if loc := rw.Header().Get("Location"); loc != "" {
+		// Only rewrite relative paths starting with /
+		if strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") && !strings.HasPrefix(loc, rw.prefix+"/") && loc != rw.prefix {
+			rw.Header().Set("Location", rw.prefix+loc)
+		}
+	}
+	rw.ResponseWriter.WriteHeader(statusCode)
+}
+
 func (h *ProxyHandler) extractSubdomain(hostHeader string) string {
 	host, _, err := net.SplitHostPort(hostHeader)
 	if err != nil {
@@ -173,6 +188,13 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		proxy := h.getReverseProxy(entry.Port)
+		if pathPrefixRoute != "" {
+			// Wrap ResponseWriter to intercept and rewrite Location redirect headers
+			w = &redirectRewriter{
+				ResponseWriter: w,
+				prefix:         pathPrefixRoute,
+			}
+		}
 		proxy.ServeHTTP(w, r)
 		return
 	}

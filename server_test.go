@@ -170,6 +170,45 @@ func TestTailscaleAndHostPrefixRouting(t *testing.T) {
 	}
 }
 
+func TestPathPrefixRedirectRewriting(t *testing.T) {
+	// Simulate an upstream service (like Perchance) that redirects / -> /gallery
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" || r.URL.Path == "" {
+			http.Redirect(w, r, "/gallery", http.StatusTemporaryRedirect)
+			return
+		}
+		if r.URL.Path == "/gallery" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("Perchance Studio Gallery View"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	var upstreamPort int
+	_, _ = fmt.Sscanf(upstream.URL, "http://127.0.0.1:%d", &upstreamPort)
+
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+	_ = reg.Register("perchance", upstreamPort, "Perchance Studio", "/health")
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// Access via path-prefix: http://localhost:8000/perchance
+	req := httptest.NewRequest("GET", "http://localhost:8000/perchance", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	resp := w.Result()
+	loc := resp.Header.Get("Location")
+	// The Location header MUST be rewritten from "/gallery" to "/perchance/gallery"
+	if loc != "/perchance/gallery" {
+		t.Fatalf("expected redirected Location to be '/perchance/gallery', got '%s'", loc)
+	}
+}
+
 func TestSubdomainNotFound(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
