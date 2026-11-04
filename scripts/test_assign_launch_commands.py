@@ -5,6 +5,8 @@ from scripts.assign_launch_commands import assign_launch_commands, SERVICE_SPECS
 
 def test_service_specs_has_deterministic_podman_commands():
     # All services that were previously process-group or native must have deterministic podman launch and stop
+    assert "liamdgray" in SERVICE_SPECS
+    assert "subteachers" in SERVICE_SPECS
     for name, spec in SERVICE_SPECS.items():
         assert "launch_cmd" in spec and spec["launch_cmd"], f"{name} missing launch_cmd"
         assert "stop_cmd" in spec and spec["stop_cmd"], f"{name} missing deterministic stop_cmd"

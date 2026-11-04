@@ -97,6 +97,13 @@ SERVICE_SPECS: Dict[str, Dict[str, Any]] = {
         "health_path": "/",
         "no_frontend": False,
     },
+    "liamdgray": {
+        "launch_cmd": "podman start liamdgray",
+        "stop_cmd": "podman stop -t 2 liamdgray",
+        "launch_dir": "/home/liam/src/liamdgray.com",
+        "health_path": "/",
+        "no_frontend": False,
+    },
     "hermes": {
         "launch_cmd": "podman start hermes-dashboard",
         "stop_cmd": "podman stop -t 2 hermes-dashboard",
