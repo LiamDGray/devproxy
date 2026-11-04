@@ -50,6 +50,42 @@ func TestDashboardRender(t *testing.T) {
 	}
 }
 
+func TestDashboardAdaptiveURLsForTailscaleAndIP(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+	_ = reg.Register("mychat", 18050, "Chat Service", "/health")
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// Case 1: Accessed via IP (e.g. phone at http://100.123.16.82:8000/)
+	reqIP := httptest.NewRequest("GET", "http://100.123.16.82:8000/", nil)
+	wIP := httptest.NewRecorder()
+	handler.ServeHTTP(wIP, reqIP)
+	bodyIP, _ := io.ReadAll(wIP.Result().Body)
+	bodyIPStr := string(bodyIP)
+
+	if !strings.Contains(bodyIPStr, `href="http://100.123.16.82:8000/mychat"`) &&
+		!strings.Contains(bodyIPStr, `href="/mychat"`) {
+		t.Errorf("dashboard accessed via IP should provide path-prefix link or host IP link, got: %s", bodyIPStr)
+	}
+	if strings.Contains(bodyIPStr, "http://mychat.localhost:8000") {
+		t.Errorf("dashboard accessed via IP should not output unresolvable *.localhost links")
+	}
+
+	// Case 2: Accessed via MagicDNS over Tailscale Serve (e.g. https://p51.tailf00278.ts.net/)
+	reqTS := httptest.NewRequest("GET", "https://p51.tailf00278.ts.net/", nil)
+	wTS := httptest.NewRecorder()
+	handler.ServeHTTP(wTS, reqTS)
+	bodyTS, _ := io.ReadAll(wTS.Result().Body)
+	bodyTSStr := string(bodyTS)
+
+	if !strings.Contains(bodyTSStr, `href="https://p51.tailf00278.ts.net/mychat"`) &&
+		!strings.Contains(bodyTSStr, `href="/mychat"`) {
+		t.Errorf("dashboard accessed via MagicDNS should provide relative /mychat or https MagicDNS links, got: %s", bodyTSStr)
+	}
+}
+
 func TestSubdomainReverseProxy(t *testing.T) {
 	// 1. Upstream backend
 	upstreamReceivedPath := ""
