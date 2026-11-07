@@ -150,7 +150,6 @@ PORT ?= $(shell devproxy port $(APP_NAME) 2>/dev/null || devproxy alloc $(APP_NA
 IMAGE ?= %s
 RUNTIME ?= krun
 TEST_NET ?= none
-USERNS_FLAG ?= $(if $(filter krun,$(RUNTIME)),,--userns=keep-id)
 AGENT_BIN ?= $(HOME)/.local/bin/krun-touch-agent
 AGENT_MOUNT ?= $(if $(filter krun,$(RUNTIME)),$(if $(wildcard $(AGENT_BIN)),-v $(AGENT_BIN):/usr/local/bin/krun-touch-agent:ro,Z,),)
 AGENT_CMD ?= $(if $(filter krun,$(RUNTIME)),which krun-touch-agent >/dev/null 2>&1 && krun-touch-agent -app $(APP_NAME) -mount /app & ,)
@@ -166,7 +165,6 @@ dev:
 		-v "$$(pwd)":/app:Z \
 %s		$(AGENT_MOUNT) \
 		-w /app \
-		$(USERNS_FLAG) \
 		$(IMAGE) sh -c "$(AGENT_CMD)%s"
 	@echo "Started $(APP_NAME) on http://localhost:8000/$(APP_NAME) (direct port $(PORT))"
 
@@ -176,7 +174,6 @@ test:
 		--net=$(TEST_NET) \
 		-v "$$(pwd)":/app:Z \
 %s		-w /app \
-		$(USERNS_FLAG) \
 		$(IMAGE) %s
 
 shell:
@@ -187,7 +184,6 @@ shell:
 		-v "$$(pwd)":/app:Z \
 %s		$(AGENT_MOUNT) \
 		-w /app \
-		$(USERNS_FLAG) \
 		$(IMAGE) %s
 
 stop:

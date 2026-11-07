@@ -35,8 +35,11 @@ func TestGenerateMakefile(t *testing.T) {
 			if !strings.Contains(content, tt.wantDev) {
 				t.Errorf("lang %s: expected dev snippet %q in Makefile, got:\n%s", tt.lang, tt.wantDev, content)
 			}
-			if !strings.Contains(content, "USERNS_FLAG ?= $(if $(filter krun,$(RUNTIME)),,--userns=keep-id)") {
-				t.Errorf("lang %s: expected USERNS_FLAG definition in Makefile", tt.lang)
+			if strings.Contains(content, "USERNS_FLAG") {
+				t.Errorf("lang %s: expected no USERNS_FLAG in Makefile", tt.lang)
+			}
+			if strings.Contains(content, "--userns") {
+				t.Errorf("lang %s: expected no --userns flag in Makefile", tt.lang)
 			}
 			if !strings.Contains(content, "devproxy port") {
 				t.Errorf("lang %s: expected devproxy port in Makefile", tt.lang)

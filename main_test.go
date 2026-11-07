@@ -202,8 +202,11 @@ func TestCLIInitCommand(t *testing.T) {
 	if !strings.Contains(content, "node:22-slim") {
 		t.Errorf("expected Makefile to reference node:22-slim, got:\n%s", content)
 	}
-	if !strings.Contains(content, "--userns=keep-id") {
-		t.Errorf("expected Makefile to use --userns=keep-id, got:\n%s", content)
+	if !strings.Contains(content, "RUNTIME ?= krun") {
+		t.Errorf("expected Makefile to default to krun, got:\n%s", content)
+	}
+	if strings.Contains(content, "--userns") {
+		t.Errorf("expected Makefile to have no --userns flag, got:\n%s", content)
 	}
 
 	// Verify it was registered in devproxy
