@@ -542,6 +542,16 @@ func TestInspectRepoMetadata(t *testing.T) {
 	if metaSub.CommitCount == 0 {
 		t.Errorf("expected CommitCount > 0 for subdirectory of git repo, got %d", metaSub.CommitCount)
 	}
+
+	// 6. Empty dir fallback to ~/src/<Name>
+	homeDir, _ := os.UserHomeDir()
+	srcDir := filepath.Join(homeDir, "src", "chief-agent")
+	if fi, err := os.Stat(srcDir); err == nil && fi.IsDir() {
+		metaFallback := inspectRepoMetadata("", RouteEntry{Name: "chief-agent"})
+		if metaFallback.CommitCount == 0 {
+			t.Errorf("expected CommitCount > 0 for chief-agent fallback, got %d", metaFallback.CommitCount)
+		}
+	}
 }
 
 func TestForwardAuthMiddleware(t *testing.T) {
