@@ -238,6 +238,40 @@ func TestPathPrefixRedirectRewriting(t *testing.T) {
 	}
 }
 
+func TestResolveRepoDirDepth2Fallback(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	// Direct child
+	directApp := filepath.Join(tmpDir, "direct-app")
+	_ = os.MkdirAll(directApp, 0755)
+
+	// Nested depth-2 child under category
+	catDir := filepath.Join(tmpDir, "mcp")
+	nestedApp := filepath.Join(catDir, "nested-mcp")
+	_ = os.MkdirAll(nestedApp, 0755)
+
+	// Hidden dir (should be ignored)
+	hiddenCat := filepath.Join(tmpDir, ".hidden")
+	hiddenApp := filepath.Join(hiddenCat, "hidden-app")
+	_ = os.MkdirAll(hiddenApp, 0755)
+
+	if got := resolveRepoDir(tmpDir, "direct-app"); got != directApp {
+		t.Errorf("expected direct app %q, got %q", directApp, got)
+	}
+
+	if got := resolveRepoDir(tmpDir, "nested-mcp"); got != nestedApp {
+		t.Errorf("expected nested app %q, got %q", nestedApp, got)
+	}
+
+	if got := resolveRepoDir(tmpDir, "hidden-app"); got != "" {
+		t.Errorf("expected empty string for hidden category, got %q", got)
+	}
+
+	if got := resolveRepoDir(tmpDir, "nonexistent"); got != "" {
+		t.Errorf("expected empty string for nonexistent, got %q", got)
+	}
+}
+
 func TestRefererFallbackForUnprefixedAssets(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")

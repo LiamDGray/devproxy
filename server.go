@@ -631,12 +631,34 @@ var (
 	repoMetaCache   = make(map[string]RepoMetadata)
 )
 
+func resolveRepoDir(baseSrc, name string) string {
+	if baseSrc == "" || name == "" {
+		return ""
+	}
+	direct := filepath.Join(baseSrc, name)
+	if fi, err := os.Stat(direct); err == nil && fi.IsDir() {
+		return direct
+	}
+	entries, err := os.ReadDir(baseSrc)
+	if err != nil {
+		return ""
+	}
+	for _, d := range entries {
+		if d.IsDir() && !strings.HasPrefix(d.Name(), ".") {
+			nested := filepath.Join(baseSrc, d.Name(), name)
+			if fi, err := os.Stat(nested); err == nil && fi.IsDir() {
+				return nested
+			}
+		}
+	}
+	return ""
+}
+
 func inspectRepoMetadata(dir string, entry RouteEntry) RepoMetadata {
 	if dir == "" && entry.Name != "" {
 		if homeDir, err := os.UserHomeDir(); err == nil {
-			candidate := filepath.Join(homeDir, "src", entry.Name)
-			if fi, err := os.Stat(candidate); err == nil && fi.IsDir() {
-				dir = candidate
+			if found := resolveRepoDir(filepath.Join(homeDir, "src"), entry.Name); found != "" {
+				dir = found
 			}
 		}
 	}
