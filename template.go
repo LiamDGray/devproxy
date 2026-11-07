@@ -20,7 +20,7 @@ var polyglotProfiles = map[string]PolyglotProfile{
 			"-v devproxy-pip-cache:/root/.cache/pip:Z",
 		},
 		DevCmd:   `sh -c "pip install -q -r requirements.txt 2>/dev/null || true; python -m uvicorn main:app --host 0.0.0.0 --port $$(PORT) --reload"`,
-		TestCmd:  `pytest`,
+		TestCmd:  `python -m pytest`,
 		ShellCmd: `bash`,
 	},
 	"node": {
