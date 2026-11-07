@@ -35,17 +35,23 @@ func TestGenerateMakefile(t *testing.T) {
 			if !strings.Contains(content, tt.wantDev) {
 				t.Errorf("lang %s: expected dev snippet %q in Makefile, got:\n%s", tt.lang, tt.wantDev, content)
 			}
-			if !strings.Contains(content, "--userns=keep-id") {
-				t.Errorf("lang %s: expected --userns=keep-id in Makefile", tt.lang)
+			if !strings.Contains(content, "USERNS_FLAG ?= $(if $(filter krun,$(RUNTIME)),,--userns=keep-id)") {
+				t.Errorf("lang %s: expected USERNS_FLAG definition in Makefile", tt.lang)
 			}
 			if !strings.Contains(content, "devproxy port") {
 				t.Errorf("lang %s: expected devproxy port in Makefile", tt.lang)
 			}
-			if !strings.Contains(content, "RUNTIME ?= crun") {
-				t.Errorf("lang %s: expected RUNTIME ?= crun in Makefile", tt.lang)
+			if !strings.Contains(content, "RUNTIME ?= krun") {
+				t.Errorf("lang %s: expected RUNTIME ?= krun in Makefile", tt.lang)
 			}
 			if !strings.Contains(content, "--runtime=$(RUNTIME)") {
 				t.Errorf("lang %s: expected --runtime=$(RUNTIME) in Makefile", tt.lang)
+			}
+			if !strings.Contains(content, "AGENT_MOUNT") {
+				t.Errorf("lang %s: expected AGENT_MOUNT in Makefile", tt.lang)
+			}
+			if !strings.Contains(content, "AGENT_CMD") {
+				t.Errorf("lang %s: expected AGENT_CMD in Makefile", tt.lang)
 			}
 			if !strings.Contains(content, "TEST_NET ?= none") {
 				t.Errorf("lang %s: expected TEST_NET ?= none in Makefile", tt.lang)

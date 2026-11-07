@@ -148,8 +148,12 @@ func GenerateMakefile(name, lang string) (string, error) {
 	makefile := fmt.Sprintf(`APP_NAME ?= %s
 PORT ?= $(shell devproxy port $(APP_NAME) 2>/dev/null || devproxy alloc $(APP_NAME))
 IMAGE ?= %s
-RUNTIME ?= crun
+RUNTIME ?= krun
 TEST_NET ?= none
+USERNS_FLAG ?= $(if $(filter krun,$(RUNTIME)),,--userns=keep-id)
+AGENT_BIN ?= $(HOME)/.local/bin/krun-touch-agent
+AGENT_MOUNT ?= $(if $(filter krun,$(RUNTIME)),$(if $(wildcard $(AGENT_BIN)),-v $(AGENT_BIN):/usr/local/bin/krun-touch-agent:ro,Z,),)
+AGENT_CMD ?= $(if $(filter krun,$(RUNTIME)),which krun-touch-agent >/dev/null 2>&1 && krun-touch-agent -app $(APP_NAME) -mount /app & ,)
 
 .PHONY: dev test stop shell clean
 
@@ -160,9 +164,10 @@ dev:
 		-p 127.0.0.1:$(PORT):$(PORT) \
 		-e PORT=$(PORT) \
 		-v "$$(pwd)":/app:Z \
-%s		-w /app \
-		--userns=keep-id \
-		$(IMAGE) %s
+%s		$(AGENT_MOUNT) \
+		-w /app \
+		$(USERNS_FLAG) \
+		$(IMAGE) sh -c "$(AGENT_CMD)%s"
 	@echo "Started $(APP_NAME) on http://localhost:8000/$(APP_NAME) (direct port $(PORT))"
 
 test:
@@ -171,7 +176,7 @@ test:
 		--net=$(TEST_NET) \
 		-v "$$(pwd)":/app:Z \
 %s		-w /app \
-		--userns=keep-id \
+		$(USERNS_FLAG) \
 		$(IMAGE) %s
 
 shell:
@@ -180,8 +185,9 @@ shell:
 		-p 127.0.0.1:$(PORT):$(PORT) \
 		-e PORT=$(PORT) \
 		-v "$$(pwd)":/app:Z \
-%s		-w /app \
-		--userns=keep-id \
+%s		$(AGENT_MOUNT) \
+		-w /app \
+		$(USERNS_FLAG) \
 		$(IMAGE) %s
 
 stop:
