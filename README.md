@@ -170,7 +170,9 @@ Run the HTTP reverse proxy and dashboard.
 * `--config string`: Custom path to `routes.json` (default: `~/.config/devproxy/routes.json`).
 
 ### `devproxy alloc <name>`
-Allocate or retrieve a reserved port in the `18000-18999` range.
+Allocate or retrieve a reserved port in the `18000-18999` range (idempotent).
+* If `--dir` is omitted, defaults to the current working directory.
+* If a `Makefile` exists in the directory with `dev:` and/or `stop:` targets, automatically configures `--launch "make dev"` and `--stop "make stop"`.
 * `--desc string`: Human-readable description for the dashboard.
 * `--health string`: Health check path (default: `/health`).
 * `--no-frontend`: Flag backend/CLI services; renders `README.md` on browser visit.
@@ -179,8 +181,33 @@ Allocate or retrieve a reserved port in the `18000-18999` range.
 * `--stop string`: Command to stop the service.
 * `--json`: Output full route metadata in JSON format.
 
+### `devproxy port <name>`
+Print the allocated port for an existing registered application. Useful inside Makefiles:
+```makefile
+PORT ?= $(shell devproxy port $(APP_NAME) 2>/dev/null || devproxy alloc $(APP_NAME))
+```
+
+### `devproxy init <name> [--lang <profile>] [--dir <path>]`
+Scaffold a standard rootless Podman zero-build `Makefile` and register the project with DevProxy.
+Supported language profiles:
+* `python` / `py`: Python 3.12-slim with pip cache volume and uvicorn/reload
+* `node` / `ts` / `js`: Node 22-slim with npm cache volume
+* `go` / `golang`: Go 1.24-alpine with module cache volume
+* `rust` / `rs`: Rust 1.85-slim with cargo cache volumes
+* `lisp` / `common-lisp` / `cl`: SBCL via `daewok/lisp-devel` with Quicklisp volume
+* `lean4` / `lean`: Lean 4 via `leanprover/lean4` with elan volume
+* `ocaml` / `ml`: OCaml 5.2 via `ocaml/opam` with opam volume
+* `haskell` / `hs`: GHC 9.8 via `haskell:9.8-slim` with cabal volume
+* `elm`: Elm via Node 22-slim with elm-live and npm cache
+
 ### `devproxy list`
 Print all currently registered routes, targets, descriptions, and health statuses.
+
+### `devproxy launch <name>`
+Launch the service in background using configured `launch_cmd`.
+
+### `devproxy stop <name>`
+Stop the service using configured `stop_cmd`.
 
 ### `devproxy remove <name>`
 Deregister a route and release its port allocation.

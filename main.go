@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +42,38 @@ func reorderArgs(fs *flag.FlagSet, args []string) []string {
 	return append(flagArgs, nonFlagArgs...)
 }
 
+func detectMakefileCommands(dir string, launchCmd, stopCmd *string) {
+	if dir == "" {
+		return
+	}
+	candidates := []string{filepath.Join(dir, "Makefile"), filepath.Join(dir, "makefile")}
+	for _, f := range candidates {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		lines := strings.Split(string(data), "\n")
+		hasDev := false
+		hasStop := false
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "dev:") || (strings.HasPrefix(trimmed, "dev ") && strings.Contains(trimmed, ":")) {
+				hasDev = true
+			}
+			if strings.HasPrefix(trimmed, "stop:") || (strings.HasPrefix(trimmed, "stop ") && strings.Contains(trimmed, ":")) {
+				hasStop = true
+			}
+		}
+		if *launchCmd == "" && hasDev {
+			*launchCmd = "make dev"
+		}
+		if *stopCmd == "" && hasStop {
+			*stopCmd = "make stop"
+		}
+		break
+	}
+}
+
 func runCLI(args []string, out io.Writer) error {
 	if len(args) == 0 {
 		printUsage(out)
@@ -71,6 +104,92 @@ func runCLI(args []string, out io.Writer) error {
 		fmt.Fprintf(out, "DevProxy listening on http://%s (dashboard at http://localhost:%d)\n", addr, *port)
 		return http.ListenAndServe(addr, handler)
 
+	case "port":
+		fs := flag.NewFlagSet("port", flag.ContinueOnError)
+		fs.SetOutput(out)
+		config := fs.String("config", "", "Path to routes.json")
+		if err := fs.Parse(reorderArgs(fs, cmdArgs)); err != nil {
+			return err
+		}
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: devproxy port <name>")
+		}
+		name := fs.Arg(0)
+
+		reg, err := NewRegistry(*config)
+		if err != nil {
+			return fmt.Errorf("failed to load registry: %w", err)
+		}
+		entry, found := reg.Get(name)
+		if !found {
+			return fmt.Errorf("service %s not found in registry", name)
+		}
+		fmt.Fprintln(out, entry.Port)
+		return nil
+
+	case "init":
+		fs := flag.NewFlagSet("init", flag.ContinueOnError)
+		fs.SetOutput(out)
+		lang := fs.String("lang", "python", "Language profile (python, node, ts, go, rust, lisp, lean4, ocaml, haskell, elm)")
+		dir := fs.String("dir", "", "Target directory (defaults to current dir)")
+		desc := fs.String("desc", "", "Description of the service")
+		health := fs.String("health", "/health", "Health check path")
+		config := fs.String("config", "", "Path to routes.json")
+		if err := fs.Parse(reorderArgs(fs, cmdArgs)); err != nil {
+			return err
+		}
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: devproxy init <name> [--lang <lang>] [--dir <dir>]")
+		}
+		name := fs.Arg(0)
+
+		targetDir := *dir
+		if targetDir == "" {
+			var err error
+			targetDir, err = os.Getwd()
+			if err != nil {
+				return fmt.Errorf("failed to get current working directory: %w", err)
+			}
+		}
+
+		makefilePath := filepath.Join(targetDir, "Makefile")
+		if _, err := os.Stat(makefilePath); os.IsNotExist(err) {
+			content, err := GenerateMakefile(name, *lang)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(makefilePath, []byte(content), 0644); err != nil {
+				return fmt.Errorf("failed to write %s: %w", makefilePath, err)
+			}
+			fmt.Fprintf(out, "Created %s (profile: %s)\n", makefilePath, *lang)
+		} else {
+			fmt.Fprintf(out, "%s already exists; preserving existing Makefile\n", makefilePath)
+		}
+
+		reg, err := NewRegistry(*config)
+		if err != nil {
+			return fmt.Errorf("failed to load registry: %w", err)
+		}
+
+		entry, err := reg.Allocate(name, *desc, *health)
+		if err != nil {
+			return err
+		}
+
+		launchCmd := "make dev"
+		stopCmd := "make stop"
+		detectMakefileCommands(targetDir, &launchCmd, &stopCmd)
+
+		entry.LaunchCmd = launchCmd
+		entry.LaunchDir = targetDir
+		entry.StopCmd = stopCmd
+		if err := reg.Upsert(entry); err != nil {
+			return err
+		}
+
+		fmt.Fprintf(out, "Initialized %s on port %d -> http://localhost:8000/%s\n", entry.Name, entry.Port, entry.Name)
+		return nil
+
 	case "alloc":
 		fs := flag.NewFlagSet("alloc", flag.ContinueOnError)
 		fs.SetOutput(out)
@@ -92,6 +211,13 @@ func runCLI(args []string, out io.Writer) error {
 		}
 		name := fs.Arg(0)
 
+		if *launchDir == "" {
+			if wd, err := os.Getwd(); err == nil {
+				*launchDir = wd
+			}
+		}
+		detectMakefileCommands(*launchDir, launchCmd, stopCmd)
+
 		reg, err := NewRegistry(*config)
 		if err != nil {
 			return fmt.Errorf("failed to load registry: %w", err)
@@ -103,10 +229,18 @@ func runCLI(args []string, out io.Writer) error {
 		}
 
 		if *launchCmd != "" || *launchDir != "" || *stopCmd != "" || *noFrontend {
-			entry.LaunchCmd = *launchCmd
-			entry.LaunchDir = *launchDir
-			entry.StopCmd = *stopCmd
-			entry.NoFrontend = *noFrontend
+			if *launchCmd != "" {
+				entry.LaunchCmd = *launchCmd
+			}
+			if *launchDir != "" {
+				entry.LaunchDir = *launchDir
+			}
+			if *stopCmd != "" {
+				entry.StopCmd = *stopCmd
+			}
+			if *noFrontend {
+				entry.NoFrontend = *noFrontend
+			}
 			_ = reg.Upsert(entry)
 		}
 
@@ -289,12 +423,25 @@ func printUsage(out io.Writer) {
 	fmt.Fprintln(out, `devproxy - Lightweight agent-compatible local reverse proxy & port allocator
 
 USAGE:
-  devproxy alloc <name> [--desc "..."] [--health "..."] [--json]
+  devproxy alloc <name> [--desc "..."] [--health "..."] [--dir "..."] [--launch "..."] [--stop "..."] [--json]
       Allocate a unique port in 18000-18999 (idempotent) and register the route.
+      Auto-detects Makefile (make dev / make stop) and sets current dir if omitted.
       Outputs just the port number for shell scripts: PORT=$(devproxy alloc myapp)
+
+  devproxy port <name>
+      Query the port for an already registered application.
+
+  devproxy init <name> [--lang python|node|ts|go|rust|lisp|lean4|ocaml|haskell|elm] [--dir "..."]
+      Generate a standard rootless Podman zero-build Makefile and register with devproxy.
 
   devproxy register <name> <port> [--desc "..."] [--health "..."]
       Register an existing application port with devproxy.
+
+  devproxy launch <name>
+      Launch the service in background using configured launch_cmd.
+
+  devproxy stop <name>
+      Stop the service using configured stop_cmd or process group kill.
 
   devproxy remove <name>
       Remove an application route.

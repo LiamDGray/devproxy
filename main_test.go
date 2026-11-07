@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -111,4 +112,115 @@ func TestCLILaunchOptions(t *testing.T) {
 		t.Errorf("expected StopCmd 'echo stopped', got %q", entry.StopCmd)
 	}
 }
+
+func TestCLIPortCommand(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+
+	var out bytes.Buffer
+	// 1. Service not found
+	err := runCLI([]string{"port", "nonexistent-app", "--config", configPath}, &out)
+	if err == nil {
+		t.Fatalf("expected error for nonexistent service, got nil")
+	}
+
+	// 2. Allocate service
+	out.Reset()
+	err = runCLI([]string{"alloc", "my-app", "--config", configPath}, &out)
+	if err != nil {
+		t.Fatalf("runCLI alloc failed: %v", err)
+	}
+	expectedPort := strings.TrimSpace(out.String())
+
+	// 3. Query port
+	out.Reset()
+	err = runCLI([]string{"port", "my-app", "--config", configPath}, &out)
+	if err != nil {
+		t.Fatalf("runCLI port failed: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != expectedPort {
+		t.Errorf("expected port %s, got %s", expectedPort, strings.TrimSpace(out.String()))
+	}
+}
+
+func TestCLIAllocMakefileAutoDetect(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	appDir := filepath.Join(tmpDir, "sample-project")
+	_ = os.MkdirAll(appDir, 0755)
+
+	// Create a Makefile with dev: and stop: targets
+	makefilePath := filepath.Join(appDir, "Makefile")
+	makefileContent := "dev:\n\techo running\nstop:\n\techo stopped\n"
+	if err := os.WriteFile(makefilePath, []byte(makefileContent), 0644); err != nil {
+		t.Fatalf("failed to write Makefile: %v", err)
+	}
+
+	var out bytes.Buffer
+	err := runCLI([]string{"alloc", "sample-project", "--dir", appDir, "--config", configPath}, &out)
+	if err != nil {
+		t.Fatalf("runCLI alloc failed: %v", err)
+	}
+
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to open registry: %v", err)
+	}
+	entry, found := reg.Get("sample-project")
+	if !found {
+		t.Fatalf("expected sample-project to exist")
+	}
+	if entry.LaunchDir != appDir {
+		t.Errorf("expected LaunchDir %q, got %q", appDir, entry.LaunchDir)
+	}
+	if entry.LaunchCmd != "make dev" {
+		t.Errorf("expected LaunchCmd 'make dev', got %q", entry.LaunchCmd)
+	}
+	if entry.StopCmd != "make stop" {
+		t.Errorf("expected StopCmd 'make stop', got %q", entry.StopCmd)
+	}
+}
+
+func TestCLIInitCommand(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	appDir := filepath.Join(tmpDir, "polyglot-node-app")
+	_ = os.MkdirAll(appDir, 0755)
+
+	var out bytes.Buffer
+	err := runCLI([]string{"init", "polyglot-node-app", "--lang", "ts", "--dir", appDir, "--config", configPath}, &out)
+	if err != nil {
+		t.Fatalf("runCLI init failed: %v", err)
+	}
+
+	makefilePath := filepath.Join(appDir, "Makefile")
+	data, err := os.ReadFile(makefilePath)
+	if err != nil {
+		t.Fatalf("expected Makefile to be created in %s: %v", appDir, err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "node:22-slim") {
+		t.Errorf("expected Makefile to reference node:22-slim, got:\n%s", content)
+	}
+	if !strings.Contains(content, "--userns=keep-id") {
+		t.Errorf("expected Makefile to use --userns=keep-id, got:\n%s", content)
+	}
+
+	// Verify it was registered in devproxy
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to open registry: %v", err)
+	}
+	entry, found := reg.Get("polyglot-node-app")
+	if !found {
+		t.Fatalf("expected polyglot-node-app in registry")
+	}
+	if entry.LaunchCmd != "make dev" {
+		t.Errorf("expected LaunchCmd 'make dev', got %q", entry.LaunchCmd)
+	}
+	if entry.StopCmd != "make stop" {
+		t.Errorf("expected StopCmd 'make stop', got %q", entry.StopCmd)
+	}
+}
+
 
