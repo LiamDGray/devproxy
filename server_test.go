@@ -87,7 +87,7 @@ func TestDashboardAdaptiveURLsForTailscaleAndIP(t *testing.T) {
 	}
 }
 
-func TestSubdomainReverseProxy(t *testing.T) {
+func TestTopLevelFolderReverseProxy(t *testing.T) {
 	// 1. Upstream backend
 	upstreamReceivedPath := ""
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,8 +112,8 @@ func TestSubdomainReverseProxy(t *testing.T) {
 
 	handler := NewProxyHandler(reg, 8000)
 
-	// 2. Request targeting my-service.localhost:8000
-	req := httptest.NewRequest("GET", "http://my-service.localhost:8000/api/v1/resource", nil)
+	// 2. Request targeting top-level folder: http://localhost:8000/my-service/api/v1/resource
+	req := httptest.NewRequest("GET", "http://localhost:8000/my-service/api/v1/resource", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -130,6 +130,29 @@ func TestSubdomainReverseProxy(t *testing.T) {
 	}
 	if upstreamReceivedPath != "/api/v1/resource" {
 		t.Errorf("upstream received wrong path: %s", upstreamReceivedPath)
+	}
+}
+
+func TestSubdomainRedirectsToTopLevelFolder(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+	_ = reg.Register("my-service", 18001, "My Service", "/health")
+
+	handler := NewProxyHandler(reg, 8000)
+
+	req := httptest.NewRequest("GET", "http://my-service.localhost:8000/api/v1/resource?foo=bar", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusMovedPermanently && resp.StatusCode != http.StatusPermanentRedirect {
+		t.Fatalf("expected redirect (301 or 308), got %d", resp.StatusCode)
+	}
+	loc := resp.Header.Get("Location")
+	expectedLoc := "http://localhost:8000/my-service/api/v1/resource?foo=bar"
+	if loc != expectedLoc {
+		t.Fatalf("expected redirect to %s, got %s", expectedLoc, loc)
 	}
 }
 
@@ -150,16 +173,20 @@ func TestTailscaleAndHostPrefixRouting(t *testing.T) {
 
 	handler := NewProxyHandler(reg, 8000)
 
-	// 1. Test standard MagicDNS domain prefix: chat.p51.tailf00278.ts.net
-	req1 := httptest.NewRequest("GET", "http://chat.p51.tailf00278.ts.net/message", nil)
+	// 1. Test folder routing via IP: e.g. http://100.123.16.82:8000/chat/message
+	req1 := httptest.NewRequest("GET", "http://100.123.16.82:8000/chat/message", nil)
 	w1 := httptest.NewRecorder()
 	handler.ServeHTTP(w1, req1)
 	if w1.Result().StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 for chat.p51.tailf00278.ts.net, got %d", w1.Result().StatusCode)
+		t.Fatalf("expected 200 for 100.123.16.82:8000/chat/message, got %d", w1.Result().StatusCode)
+	}
+	body1, _ := io.ReadAll(w1.Result().Body)
+	if string(body1) != "Upstream Tailscale OK" {
+		t.Fatalf("expected upstream response, got: %s", string(body1))
 	}
 
-	// 2. Test path-prefix routing when accessing by IP or root MagicDNS node:
-	// e.g. http://100.123.16.82/chat/ or http://p51.tailf00278.ts.net/chat/
+	// 2. Test folder routing when accessing via MagicDNS node:
+	// e.g. http://p51.tailf00278.ts.net/chat/message
 	req2 := httptest.NewRequest("GET", "http://p51.tailf00278.ts.net/chat/message", nil)
 	w2 := httptest.NewRecorder()
 	handler.ServeHTTP(w2, req2)
@@ -211,14 +238,14 @@ func TestPathPrefixRedirectRewriting(t *testing.T) {
 	}
 }
 
-func TestSubdomainNotFound(t *testing.T) {
+func TestServiceNotFound(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
 	reg, _ := NewRegistry(configPath)
 
 	handler := NewProxyHandler(reg, 8000)
 
-	req := httptest.NewRequest("GET", "http://nonexistent.localhost:8000/", nil)
+	req := httptest.NewRequest("GET", "http://localhost:8000/nonexistent", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -227,8 +254,12 @@ func TestSubdomainNotFound(t *testing.T) {
 		t.Fatalf("expected 404, got %d", resp.StatusCode)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(body), "nonexistent") {
+	bodyStr := string(body)
+	if !strings.Contains(bodyStr, "nonexistent") {
 		t.Errorf("expected 404 body to mention 'nonexistent'")
+	}
+	if strings.Contains(bodyStr, "nonexistent.localhost") {
+		t.Errorf("expected 404 body not to reference subdomains like nonexistent.localhost")
 	}
 }
 
@@ -264,8 +295,8 @@ func TestAPIAllocEndpoint(t *testing.T) {
 	if res.Port < 18000 || res.Port > 18999 {
 		t.Errorf("expected port in 18000-18999, got %d", res.Port)
 	}
-	if res.URL != "http://dynamic-app.localhost:8000" {
-		t.Errorf("expected url 'http://dynamic-app.localhost:8000', got '%s'", res.URL)
+	if res.URL != "http://localhost:8000/dynamic-app" {
+		t.Errorf("expected url 'http://localhost:8000/dynamic-app', got '%s'", res.URL)
 	}
 }
 
@@ -339,7 +370,7 @@ func TestOnDemandLaunchSplash(t *testing.T) {
 	handler := NewProxyHandler(reg, 8000)
 
 	// App is initially offline -> request should trigger launch and return splash screen
-	req := httptest.NewRequest("GET", "http://ondemand-app.localhost:8000/", nil)
+	req := httptest.NewRequest("GET", "http://localhost:8000/ondemand-app", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -380,8 +411,8 @@ func TestNoFrontendServiceRendersReadme(t *testing.T) {
 
 	handler := NewProxyHandler(reg, 8000)
 
-	// 1. Browser requesting root ("/") with Accept: text/html
-	req := httptest.NewRequest("GET", "http://procore.localhost:8000/", nil)
+	// 1. Browser requesting service top-level folder with Accept: text/html
+	req := httptest.NewRequest("GET", "http://localhost:8000/procore", nil)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)

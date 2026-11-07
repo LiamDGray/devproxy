@@ -7,7 +7,7 @@ DevProxy eliminates local port collision nightmares (`EADDRINUSE`) when developi
 ```mermaid
 flowchart TD
     Client[Browser / Curl Client] -->|HTTP :8000| DevProxy[DevProxy Core]
-    DevProxy -->|Subdomain Routing *.localhost:8000| LocalApps{Allocated Services}
+    DevProxy -->|Folder Routing /<app-name>| LocalApps{Allocated Services}
     LocalApps -->|18000-18999| WebApp[Vite / Go / Next.js Servers]
     LocalApps -->|Container Ports| Podman[Rootless Podman / Docker]
     DevProxy -->|Headless Fallback --no-frontend| DocViewer[Markdown & Mermaid Renderer]
@@ -19,9 +19,9 @@ flowchart TD
 ## Why DevProxy?
 
 * **Port Range Coordination (`18000–18999`)**: Deterministically isolates and reserves ports for local services. No more guessing which app is hogging `3000`, `8080`, or `5000`.
-* **Zero-Config Subdomain Routing**: Access any registered app via `http://<app-name>.localhost:8000`. Modern browsers resolve `*.localhost` to `127.0.0.1` automatically with zero `/etc/hosts` editing.
+* **Top-Level Folder Routing**: Access any registered app directly via `http://localhost:8000/<app-name>/`. Proxied apps appear under top-level folders with automatic path forwarding and redirect rewriting, eliminating fragile subdomain and DNS setup.
 * **Agent-Friendly CLI**: Designed specifically for CI/CD and AI agent tools (Claude Code, Antigravity, Cursor, Aider). Agents allocate their own isolated ports programmatically.
-* **Headless Service Previews**: Flag backend or CLI tools with `--no-frontend`; visiting their subdomain renders their `README.md` styled with a dark theme and native Mermaid diagram support.
+* **Headless Service Previews**: Flag backend or CLI tools with `--no-frontend`; visiting their folder renders their `README.md` styled with a dark theme and native Mermaid diagram support.
 * **On-Demand Lifecycle Launcher**: Launch Podman/Docker containers or background servers on demand when their endpoint is requested.
 * **Zero Runtime Dependencies**: Written in Go with `CGO_ENABLED=0`—a single static binary with no external runtimes required.
 
@@ -57,7 +57,7 @@ echo "Starting app on port: $PORT"
 PORT=$PORT npm run dev
 ```
 
-Now access your app directly at `http://myapp.localhost:8000`.
+Now access your app directly at `http://localhost:8000/myapp/`.
 
 ---
 
@@ -76,7 +76,7 @@ All applications under development must use `devproxy` to prevent port collision
    ```bash
    PORT=$(devproxy alloc <app-name> --desc "Short description" --health "/health")
    ```
-   This reserves an available port in `18000-18999` and routes `http://<app-name>.localhost:8000` -> `127.0.0.1:$PORT`.
+   This reserves an available port in `18000-18999` and routes `http://localhost:8000/<app-name>/` -> `127.0.0.1:$PORT`.
 3. **Configure your server/container** to listen on `127.0.0.1:$PORT` (or pass `-p $PORT:$PORT` / `-e PORT=$PORT`).
 4. **Inspect existing routes**:
    - Web Dashboard: `http://localhost:8000`
@@ -91,18 +91,18 @@ DevProxy is designed to run securely out-of-the-box on your local machine by bin
 
 ### When to use standalone DevProxy
 * For local-only development on your laptop/workstation.
-* Standard `http://<app>.localhost:8000` requires no TLS certificates because RFC 6761 and all modern browsers treat `*.localhost` as a secure context.
+* Apps appear directly under `http://localhost:8000/<app-name>/`.
 
 ### When to front with Caddy
 If you want:
-1. Standard port 80/443 access without sudo (`https://<app>.localhost/`).
+1. Standard port 80/443 access without sudo (`https://localhost/<app>/` or custom domain).
 2. Automatic local TLS / HTTPS certificates.
 3. Accessing dev apps across your local LAN or Tailscale network.
 
 Here is a 5-line `Caddyfile` to pair Caddy with DevProxy:
 
 ```caddyfile
-*.localhost {
+localhost {
     tls internal
     reverse_proxy 127.0.0.1:8000
 }

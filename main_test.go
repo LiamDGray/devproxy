@@ -41,6 +41,22 @@ func TestCLIOperations(t *testing.T) {
 	if !strings.Contains(out.String(), "cli-test-app") {
 		t.Errorf("expected list to contain cli-test-app")
 	}
+	if !strings.Contains(out.String(), "http://localhost:8000/cli-test-app") {
+		t.Errorf("expected list to contain folder URL http://localhost:8000/cli-test-app, got: %s", out.String())
+	}
+	if strings.Contains(out.String(), "cli-test-app.localhost") {
+		t.Errorf("expected list not to contain subdomain URL cli-test-app.localhost")
+	}
+
+	// 3b. Alloc with --json
+	out.Reset()
+	err = runCLI([]string{"alloc", "cli-test-app", "--json", "--config", configPath}, &out)
+	if err != nil {
+		t.Fatalf("runCLI alloc --json failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"url":"http://localhost:8000/cli-test-app"`) {
+		t.Errorf("expected alloc --json to contain top-level folder URL, got: %s", out.String())
+	}
 
 	// 4. Remove
 	out.Reset()

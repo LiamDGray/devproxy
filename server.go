@@ -211,83 +211,89 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if origURI == "" {
 		origURI = r.URL.String()
 	}
-	subdomain := h.extractSubdomain(r.Host)
 
-	// Support path-prefix routing when accessing by IP or root node (e.g. /chat or /chat/message)
-	var pathPrefixRoute string
-	if subdomain == "" && r.URL.Path != "/" && !strings.HasPrefix(r.URL.Path, "/api/") {
-		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
-		if len(parts) > 0 && parts[0] != "" {
-			if _, found := h.reg.Get(parts[0]); found {
-				subdomain = parts[0]
-				pathPrefixRoute = "/" + parts[0]
-				// Rewrite path so upstream receives the subpath
-				newPath := strings.TrimPrefix(r.URL.Path, pathPrefixRoute)
-				if newPath == "" {
-					newPath = "/"
-				}
-				r.URL.Path = newPath
-			}
+	// Proxied apps do not use subdomains; redirect any incoming subdomain request to the top-level folder
+	if sub := h.extractSubdomain(r.Host); sub != "" {
+		targetPath := "/" + sub
+		if r.URL.Path != "/" {
+			targetPath += r.URL.Path
 		}
-	}
-
-	// Route to specific app if subdomain requested
-	if subdomain != "" {
-		entry, found := h.reg.Get(subdomain)
-		if !found {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusNotFound)
-			fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:2rem;">
-<h2>404 Not Found</h2>
-<p>Service <code>%s.localhost</code> is not registered with DevProxy.</p>
-<p>Register it with: <code>devproxy alloc %s</code> or <code>devproxy register %s &lt;port&gt;</code></p>
-<p><a href="http://localhost:%d/" style="color:#818cf8;">← Back to DevProxy Directory</a></p>
-</body></html>`, template.HTMLEscapeString(subdomain), template.HTMLEscapeString(subdomain), template.HTMLEscapeString(subdomain), h.listenPort)
-			return
+		if r.URL.RawQuery != "" {
+			targetPath += "?" + r.URL.RawQuery
 		}
-
-		if entry.ForwardAuth != "" {
-			if !h.executeForwardAuth(w, r, entry.ForwardAuth, origURI) {
-				return
-			}
+		targetURL := fmt.Sprintf("http://localhost:%d%s", h.listenPort, targetPath)
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			http.Redirect(w, r, targetURL, http.StatusMovedPermanently)
+		} else {
+			http.Redirect(w, r, targetURL, http.StatusPermanentRedirect)
 		}
-
-		isBrowserRoot := (r.URL.Path == "/" || r.URL.Path == "/__readme" || r.URL.Path == "/__docs") &&
-			(r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-			!strings.Contains(r.Header.Get("Accept"), "application/json")
-
-		if (entry.NoFrontend && isBrowserRoot) || r.URL.Path == "/__readme" || r.URL.Path == "/__docs" {
-			h.serveReadmeDocs(w, entry)
-			return
-		}
-
-		if !checkServiceHealth(entry.Port, entry.HealthPath) {
-			if entry.LaunchCmd != "" {
-				_ = h.launcher.Launch(entry.Name)
-				h.serveSplash(w, entry)
-				return
-			}
-		}
-
-		proxy := h.getReverseProxy(entry.Port)
-		if pathPrefixRoute != "" {
-			// Wrap ResponseWriter to intercept and rewrite Location redirect headers
-			w = &redirectRewriter{
-				ResponseWriter: w,
-				prefix:         pathPrefixRoute,
-			}
-		}
-		proxy.ServeHTTP(w, r)
 		return
 	}
 
-	// Handle Dashboard or API on localhost
+	// Handle Dashboard at root
+	if r.URL.Path == "/" || r.URL.Path == "" {
+		h.handleDashboard(w, r)
+		return
+	}
+
+	// Handle DevProxy internal API
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		h.handleAPI(w, r)
 		return
 	}
 
-	h.handleDashboard(w, r)
+	// Top-level folder routing: /<app-name> or /<app-name>/...
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	appName := parts[0]
+	entry, found := h.reg.Get(appName)
+	if !found {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:2rem;">
+<h2>404 Not Found</h2>
+<p>Service <code>%s</code> is not registered with DevProxy.</p>
+<p>Register it with: <code>devproxy alloc %s</code> or <code>devproxy register %s &lt;port&gt;</code></p>
+<p><a href="http://localhost:%d/" style="color:#818cf8;">← Back to DevProxy Directory</a></p>
+</body></html>`, template.HTMLEscapeString(appName), template.HTMLEscapeString(appName), template.HTMLEscapeString(appName), h.listenPort)
+		return
+	}
+
+	pathPrefixRoute := "/" + appName
+	newPath := strings.TrimPrefix(r.URL.Path, pathPrefixRoute)
+	if newPath == "" {
+		newPath = "/"
+	}
+	r.URL.Path = newPath
+
+	if entry.ForwardAuth != "" {
+		if !h.executeForwardAuth(w, r, entry.ForwardAuth, origURI) {
+			return
+		}
+	}
+
+	isBrowserRoot := (r.URL.Path == "/" || r.URL.Path == "/__readme" || r.URL.Path == "/__docs") &&
+		(r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		!strings.Contains(r.Header.Get("Accept"), "application/json")
+
+	if (entry.NoFrontend && isBrowserRoot) || r.URL.Path == "/__readme" || r.URL.Path == "/__docs" {
+		h.serveReadmeDocs(w, entry)
+		return
+	}
+
+	if !checkServiceHealth(entry.Port, entry.HealthPath) {
+		if entry.LaunchCmd != "" {
+			_ = h.launcher.Launch(entry.Name)
+			h.serveSplash(w, entry)
+			return
+		}
+	}
+
+	proxy := h.getReverseProxy(entry.Port)
+	w = &redirectRewriter{
+		ResponseWriter: w,
+		prefix:         pathPrefixRoute,
+	}
+	proxy.ServeHTTP(w, r)
 }
 
 func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +316,7 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 		resp := map[string]interface{}{
 			"name":        entry.Name,
 			"port":        entry.Port,
-			"url":         fmt.Sprintf("http://%s.localhost:%d", entry.Name, h.listenPort),
+			"url":         fmt.Sprintf("http://localhost:%d/%s", h.listenPort, entry.Name),
 			"description": entry.Description,
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -348,7 +354,7 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 		for _, entry := range routes {
 			out = append(out, RouteStatus{
 				RouteEntry: entry,
-				URL:        fmt.Sprintf("http://%s.localhost:%d", entry.Name, h.listenPort),
+				URL:        fmt.Sprintf("http://localhost:%d/%s", h.listenPort, entry.Name),
 				Healthy:    checkServiceHealth(entry.Port, entry.HealthPath),
 			})
 		}
@@ -1188,7 +1194,7 @@ const dashboardHTML = `<!DOCTYPE html>
   <div class="instructions">
     <strong>Agent Instructions:</strong><br>
     To allocate a port: <code>PORT=$(devproxy alloc &lt;app-name&gt; --launch "...")</code><br>
-    Then bind your app to <code>127.0.0.1:$PORT</code>. It will automatically route at <code>http://&lt;app-name&gt;.localhost:{{.ListenPort}}</code>.
+    Then bind your app to <code>127.0.0.1:$PORT</code>. It will automatically route at <code>http://localhost:{{.ListenPort}}/&lt;app-name&gt;/</code>.
   </div>
 
   <script>

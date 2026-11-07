@@ -114,7 +114,7 @@ func runCLI(args []string, out io.Writer) error {
 			resp := map[string]interface{}{
 				"name":        entry.Name,
 				"port":        entry.Port,
-				"url":         fmt.Sprintf("http://%s.localhost:%d", entry.Name, *proxyPort),
+				"url":         fmt.Sprintf("http://localhost:%d/%s", *proxyPort, entry.Name),
 				"description": entry.Description,
 				"launch_cmd":  entry.LaunchCmd,
 			}
@@ -270,7 +270,7 @@ func runCLI(args []string, out io.Writer) error {
 
 		fmt.Fprintf(out, "%-22s %-8s %-32s %s\n", "NAME", "PORT", "URL", "DESCRIPTION")
 		for _, r := range routes {
-			u := fmt.Sprintf("http://%s.localhost:%d", r.Name, *proxyPort)
+			u := fmt.Sprintf("http://localhost:%d/%s", *proxyPort, r.Name)
 			fmt.Fprintf(out, "%-22s %-8d %-32s %s\n", r.Name, r.Port, u, r.Description)
 		}
 		return nil
