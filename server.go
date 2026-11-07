@@ -116,6 +116,24 @@ func (h *ProxyHandler) extractSubdomain(hostHeader string) string {
 	return ""
 }
 
+func (h *ProxyHandler) extractAppFromReferer(r *http.Request) (*RouteEntry, string) {
+	ref := r.Header.Get("Referer")
+	if ref == "" {
+		return nil, ""
+	}
+	refURL, err := url.Parse(ref)
+	if err != nil {
+		return nil, ""
+	}
+	parts := strings.Split(strings.TrimPrefix(refURL.Path, "/"), "/")
+	if len(parts) > 0 && parts[0] != "" {
+		if entry, found := h.reg.Get(parts[0]); found {
+			return &entry, parts[0]
+		}
+	}
+	return nil, ""
+}
+
 func checkServiceHealth(port int, healthPath string) bool {
 	if healthPath == "" {
 		healthPath = "/"
@@ -247,6 +265,13 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	appName := parts[0]
 	entry, found := h.reg.Get(appName)
 	if !found {
+		// Fallback: check if the un-prefixed asset was requested by a registered app via Referer
+		if _, refAppName := h.extractAppFromReferer(r); refAppName != "" {
+			targetURL := "/" + refAppName + r.URL.RequestURI()
+			http.Redirect(w, r, targetURL, http.StatusTemporaryRedirect)
+			return
+		}
+
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
 		fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:2rem;">
@@ -391,6 +416,11 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "deleted"})
 
 	default:
+		if _, refAppName := h.extractAppFromReferer(r); refAppName != "" {
+			targetURL := "/" + refAppName + r.URL.RequestURI()
+			http.Redirect(w, r, targetURL, http.StatusTemporaryRedirect)
+			return
+		}
 		http.NotFound(w, r)
 	}
 }

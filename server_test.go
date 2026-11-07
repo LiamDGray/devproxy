@@ -238,6 +238,140 @@ func TestPathPrefixRedirectRewriting(t *testing.T) {
 	}
 }
 
+func TestRefererFallbackForUnprefixedAssets(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+	_ = reg.Register("liamdgray", 18000, "Liam Site", "/health")
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// 1. CSS asset requested at root with Referer pointing to liamdgray
+	reqCSS := httptest.NewRequest("GET", "http://dev.localhost:8000/css/style.css", nil)
+	reqCSS.Header.Set("Referer", "http://dev.localhost:8000/liamdgray/")
+	wCSS := httptest.NewRecorder()
+	handler.ServeHTTP(wCSS, reqCSS)
+
+	respCSS := wCSS.Result()
+	if respCSS.StatusCode != http.StatusTemporaryRedirect && respCSS.StatusCode != http.StatusFound {
+		t.Fatalf("expected redirect for un-prefixed CSS with Referer, got %d", respCSS.StatusCode)
+	}
+	locCSS := respCSS.Header.Get("Location")
+	if locCSS != "/liamdgray/css/style.css" {
+		t.Fatalf("expected Location '/liamdgray/css/style.css', got '%s'", locCSS)
+	}
+
+	// 2. JS asset requested at root with Referer pointing to liamdgray (no trailing slash)
+	reqJS := httptest.NewRequest("GET", "http://dev.localhost:8000/js/main.js", nil)
+	reqJS.Header.Set("Referer", "http://dev.localhost:8000/liamdgray")
+	wJS := httptest.NewRecorder()
+	handler.ServeHTTP(wJS, reqJS)
+
+	respJS := wJS.Result()
+	if respJS.StatusCode != http.StatusTemporaryRedirect && respJS.StatusCode != http.StatusFound {
+		t.Fatalf("expected redirect for un-prefixed JS with Referer, got %d", respJS.StatusCode)
+	}
+	locJS := respJS.Header.Get("Location")
+	if locJS != "/liamdgray/js/main.js" {
+		t.Fatalf("expected Location '/liamdgray/js/main.js', got '%s'", locJS)
+	}
+}
+
+func TestLiamdgrayAssetResolution(t *testing.T) {
+	// Upstream serving liamdgray.com static assets
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/", "/index.html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><link rel="stylesheet" href="css/style.css"></head><body><h1>Liam</h1><script src="js/main.js"></script></body></html>`))
+		case "/css/style.css":
+			w.Header().Set("Content-Type", "text/css")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`body { background: #000; }`))
+		case "/js/main.js":
+			w.Header().Set("Content-Type", "application/javascript")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`console.log("ready");`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	var upstreamPort int
+	_, _ = fmt.Sscanf(upstream.URL, "http://127.0.0.1:%d", &upstreamPort)
+
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "routes.json")
+	reg, _ := NewRegistry(configPath)
+	_ = reg.Register("liamdgray", upstreamPort, "Liam Site", "/health")
+
+	handler := NewProxyHandler(reg, 8000)
+
+	// 1. Browser visits http://dev.localhost:8000/liamdgray (no trailing slash)
+	reqPage := httptest.NewRequest("GET", "http://dev.localhost:8000/liamdgray", nil)
+	wPage := httptest.NewRecorder()
+	handler.ServeHTTP(wPage, reqPage)
+	if wPage.Result().StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for /liamdgray, got %d", wPage.Result().StatusCode)
+	}
+
+	// 2. Browser parses HTML and requests http://dev.localhost:8000/css/style.css with Referer
+	reqCSS := httptest.NewRequest("GET", "http://dev.localhost:8000/css/style.css", nil)
+	reqCSS.Header.Set("Referer", "http://dev.localhost:8000/liamdgray")
+	wCSS := httptest.NewRecorder()
+	handler.ServeHTTP(wCSS, reqCSS)
+
+	respCSS := wCSS.Result()
+	if respCSS.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("expected 307 redirect for un-prefixed CSS, got %d", respCSS.StatusCode)
+	}
+	locCSS := respCSS.Header.Get("Location")
+	if locCSS != "/liamdgray/css/style.css" {
+		t.Fatalf("expected redirect to /liamdgray/css/style.css, got %s", locCSS)
+	}
+
+	// 3. Browser follows redirect to /liamdgray/css/style.css
+	reqCSSRedirected := httptest.NewRequest("GET", "http://dev.localhost:8000"+locCSS, nil)
+	wCSSRedirected := httptest.NewRecorder()
+	handler.ServeHTTP(wCSSRedirected, reqCSSRedirected)
+	if wCSSRedirected.Result().StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for redirected CSS, got %d", wCSSRedirected.Result().StatusCode)
+	}
+	bodyCSS, _ := io.ReadAll(wCSSRedirected.Result().Body)
+	if !strings.Contains(string(bodyCSS), "background: #000;") {
+		t.Errorf("expected CSS content, got %s", string(bodyCSS))
+	}
+
+	// 4. Browser requests http://dev.localhost:8000/js/main.js with Referer
+	reqJS := httptest.NewRequest("GET", "http://dev.localhost:8000/js/main.js", nil)
+	reqJS.Header.Set("Referer", "http://dev.localhost:8000/liamdgray")
+	wJS := httptest.NewRecorder()
+	handler.ServeHTTP(wJS, reqJS)
+
+	respJS := wJS.Result()
+	if respJS.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("expected 307 redirect for un-prefixed JS, got %d", respJS.StatusCode)
+	}
+	locJS := respJS.Header.Get("Location")
+	if locJS != "/liamdgray/js/main.js" {
+		t.Fatalf("expected redirect to /liamdgray/js/main.js, got %s", locJS)
+	}
+
+	// 5. Browser follows redirect to /liamdgray/js/main.js
+	reqJSRedirected := httptest.NewRequest("GET", "http://dev.localhost:8000"+locJS, nil)
+	wJSRedirected := httptest.NewRecorder()
+	handler.ServeHTTP(wJSRedirected, reqJSRedirected)
+	if wJSRedirected.Result().StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for redirected JS, got %d", wJSRedirected.Result().StatusCode)
+	}
+	bodyJS, _ := io.ReadAll(wJSRedirected.Result().Body)
+	if !strings.Contains(string(bodyJS), "console.log") {
+		t.Errorf("expected JS content, got %s", string(bodyJS))
+	}
+}
+
 func TestServiceNotFound(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
