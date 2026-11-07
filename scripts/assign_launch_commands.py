@@ -279,6 +279,13 @@ SERVICE_SPECS: Dict[str, Dict[str, Any]] = {
         "health_path": "/health",
         "no_frontend": False,
     },
+    "chief-agent": {
+        "launch_cmd": "podman start chief-agent",
+        "stop_cmd": "podman stop -t 2 chief-agent",
+        "launch_dir": "/home/liam/src/chief-agent",
+        "health_path": "/health",
+        "no_frontend": True,
+    },
 }
 
 

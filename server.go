@@ -669,6 +669,9 @@ func inspectRepoMetadata(dir string, entry RouteEntry) RepoMetadata {
 	} else if hasMCPKeywords {
 		meta.Kind = "mcp"
 		meta.KindLabel = "MCP Server"
+	} else if entry.NoFrontend && hasReadme {
+		meta.Kind = "readme_only"
+		meta.KindLabel = "README Only"
 	} else if hasCode || entry.LaunchCmd != "" {
 		meta.Kind = "working_software"
 		meta.KindLabel = "Working Software"

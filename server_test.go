@@ -552,6 +552,24 @@ func TestInspectRepoMetadata(t *testing.T) {
 			t.Errorf("expected CommitCount > 0 for chief-agent fallback, got %d", metaFallback.CommitCount)
 		}
 	}
+
+	// 7. Headless server with code, launch command, and README (NoFrontend: true -> readme_only)
+	dirHeadless := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dirHeadless, "README.md"), []byte("# Headless Server\n\nDocs"), 0644)
+	_ = os.WriteFile(filepath.Join(dirHeadless, "requirements.txt"), []byte("fastapi\nuvicorn\n"), 0644)
+	metaHeadless := inspectRepoMetadata(dirHeadless, RouteEntry{
+		Name:        "headless-app",
+		Description: "Headless backend service",
+		LaunchDir:   dirHeadless,
+		LaunchCmd:   "podman start headless-app",
+		NoFrontend:  true,
+	})
+	if metaHeadless.Kind != "readme_only" {
+		t.Errorf("expected headless service with README to have kind 'readme_only', got %s", metaHeadless.Kind)
+	}
+	if metaHeadless.KindLabel != "README Only" {
+		t.Errorf("expected kind label 'README Only', got %s", metaHeadless.KindLabel)
+	}
 }
 
 func TestForwardAuthMiddleware(t *testing.T) {
