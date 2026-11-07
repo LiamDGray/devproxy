@@ -93,11 +93,23 @@ DevProxy is designed to run securely out-of-the-box on your local machine by bin
 * For local-only development on your laptop/workstation.
 * Apps appear directly under `http://localhost:8000/<app-name>/`.
 
+### When to use Tailscale Serve (No Caddy Required)
+Because apps are served under top-level folders on a single host/port, you can expose DevProxy across your entire Tailnet with automatic HTTPS using `tailscale serve` alone:
+
+```bash
+tailscale serve --bg 8000
+```
+
+This immediately exposes:
+* **Dashboard**: `https://<your-node>.ts.net/`
+* **Proxied Apps**: `https://<your-node>.ts.net/<app-name>/`
+
+All links, health checks, and relative assets work out of the box with zero Caddy configuration.
+
 ### When to front with Caddy
 If you want:
-1. Standard port 80/443 access without sudo (`https://localhost/<app>/` or custom domain).
-2. Automatic local TLS / HTTPS certificates.
-3. Accessing dev apps across your local LAN or Tailscale network.
+1. Standard local port 80/443 access without sudo (`https://localhost/<app>/` or custom LAN domain).
+2. Local self-signed CA / mkcert TLS certificates outside of Tailscale.
 
 Here is a 5-line `Caddyfile` to pair Caddy with DevProxy:
 
