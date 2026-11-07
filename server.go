@@ -602,6 +602,15 @@ var (
 )
 
 func inspectRepoMetadata(dir string, entry RouteEntry) RepoMetadata {
+	if dir == "" && entry.Name != "" {
+		if homeDir, err := os.UserHomeDir(); err == nil {
+			candidate := filepath.Join(homeDir, "src", entry.Name)
+			if fi, err := os.Stat(candidate); err == nil && fi.IsDir() {
+				dir = candidate
+			}
+		}
+	}
+
 	repoMetaCacheMu.RLock()
 	cached, ok := repoMetaCache[dir]
 	repoMetaCacheMu.RUnlock()
