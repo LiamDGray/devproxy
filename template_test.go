@@ -41,6 +41,18 @@ func TestGenerateMakefile(t *testing.T) {
 			if !strings.Contains(content, "devproxy port") {
 				t.Errorf("lang %s: expected devproxy port in Makefile", tt.lang)
 			}
+			if !strings.Contains(content, "RUNTIME ?= crun") {
+				t.Errorf("lang %s: expected RUNTIME ?= crun in Makefile", tt.lang)
+			}
+			if !strings.Contains(content, "--runtime=$(RUNTIME)") {
+				t.Errorf("lang %s: expected --runtime=$(RUNTIME) in Makefile", tt.lang)
+			}
+			if !strings.Contains(content, "TEST_NET ?= none") {
+				t.Errorf("lang %s: expected TEST_NET ?= none in Makefile", tt.lang)
+			}
+			if !strings.Contains(content, "--net=$(TEST_NET)") {
+				t.Errorf("lang %s: expected --net=$(TEST_NET) in Makefile", tt.lang)
+			}
 		})
 	}
 

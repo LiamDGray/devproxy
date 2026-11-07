@@ -148,12 +148,15 @@ func GenerateMakefile(name, lang string) (string, error) {
 	makefile := fmt.Sprintf(`APP_NAME ?= %s
 PORT ?= $(shell devproxy port $(APP_NAME) 2>/dev/null || devproxy alloc $(APP_NAME))
 IMAGE ?= %s
+RUNTIME ?= crun
+TEST_NET ?= none
 
 .PHONY: dev test stop shell clean
 
 dev:
 	podman rm -f $(APP_NAME) 2>/dev/null || true
 	podman run -d --name $(APP_NAME) \
+		--runtime=$(RUNTIME) \
 		-p 127.0.0.1:$(PORT):$(PORT) \
 		-e PORT=$(PORT) \
 		-v "$$(pwd)":/app:Z \
@@ -164,6 +167,8 @@ dev:
 
 test:
 	podman run --rm \
+		--runtime=$(RUNTIME) \
+		--net=$(TEST_NET) \
 		-v "$$(pwd)":/app:Z \
 %s		-w /app \
 		--userns=keep-id \
@@ -171,6 +176,7 @@ test:
 
 shell:
 	podman run -it --rm \
+		--runtime=$(RUNTIME) \
 		-p 127.0.0.1:$(PORT):$(PORT) \
 		-e PORT=$(PORT) \
 		-v "$$(pwd)":/app:Z \
