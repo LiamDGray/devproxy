@@ -12,7 +12,18 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+}
 
 func reorderArgs(fs *flag.FlagSet, args []string) []string {
 	var flagArgs []string
@@ -102,7 +113,7 @@ func runCLI(args []string, out io.Writer) error {
 		handler := NewProxyHandler(reg, *port)
 		addr := fmt.Sprintf("%s:%d", *bind, *port)
 		fmt.Fprintf(out, "DevProxy listening on http://%s (dashboard at http://localhost:%d)\n", addr, *port)
-		return http.ListenAndServe(addr, handler)
+		return newHTTPServer(addr, handler).ListenAndServe()
 
 	case "port":
 		fs := flag.NewFlagSet("port", flag.ContinueOnError)
@@ -158,7 +169,7 @@ func runCLI(args []string, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			if err := os.WriteFile(makefilePath, []byte(content), 0644); err != nil {
+			if err := os.WriteFile(makefilePath, []byte(content), 0600); err != nil {
 				return fmt.Errorf("failed to write %s: %w", makefilePath, err)
 			}
 			fmt.Fprintf(out, "Created %s (profile: %s)\n", makefilePath, *lang)

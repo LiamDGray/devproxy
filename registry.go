@@ -122,7 +122,7 @@ func (r *Registry) load() error {
 
 func (r *Registry) saveLocked() error {
 	dir := filepath.Dir(r.filePath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0750); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
@@ -137,7 +137,7 @@ func (r *Registry) saveLocked() error {
 	}
 
 	tmpFile := fmt.Sprintf("%s.tmp.%d", r.filePath, time.Now().UnixNano())
-	if err := os.WriteFile(tmpFile, data, 0644); err != nil {
+	if err := os.WriteFile(tmpFile, data, 0600); err != nil {
 		return fmt.Errorf("failed to write tmp registry file: %w", err)
 	}
 

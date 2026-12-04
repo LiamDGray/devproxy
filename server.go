@@ -53,14 +53,13 @@ func (h *ProxyHandler) getReverseProxy(targetPort int) *httputil.ReverseProxy {
 	}
 
 	targetURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", targetPort))
-	p = httputil.NewSingleHostReverseProxy(targetURL)
-	
-	// Custom director to preserve host headers and websocket connections
-	origDirector := p.Director
-	p.Director = func(req *http.Request) {
-		origDirector(req)
-		req.Header.Set("X-Forwarded-Host", req.Host)
-		req.Header.Set("X-Forwarded-Proto", "http")
+	p = &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(targetURL)
+			pr.SetXForwarded()
+			pr.Out.Host = pr.In.Host
+			pr.Out.Header.Set("X-Forwarded-Proto", "http")
+		},
 	}
 
 	// Custom error handler for friendly unreachable messages
@@ -69,10 +68,10 @@ func (h *ProxyHandler) getReverseProxy(targetPort int) *httputil.ReverseProxy {
 		w.WriteHeader(http.StatusBadGateway)
 		fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:2rem;">
 <h2>502 Bad Gateway</h2>
-<p>Unable to connect to upstream service on port <strong>%d</strong>: %v</p>
+<p>Unable to connect to upstream service on port <strong>%d</strong>: %s</p>
 <p>Ensure the service is running and listening on <code>127.0.0.1:%d</code>.</p>
 <p><a href="http://localhost:%d/" style="color:#818cf8;">← Back to DevProxy Directory</a></p>
-</body></html>`, targetPort, err, targetPort, h.listenPort)
+</body></html>`, targetPort, html.EscapeString(err.Error()), targetPort, h.listenPort)
 	}
 
 	h.proxies[targetPort] = p
@@ -225,6 +224,10 @@ func (h *ProxyHandler) executeForwardAuth(w http.ResponseWriter, r *http.Request
 }
 
 func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+
 	origURI := r.URL.RequestURI()
 	if origURI == "" {
 		origURI = r.URL.String()
