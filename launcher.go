@@ -21,10 +21,10 @@ type Launcher struct {
 func NewLauncher(reg *Registry) *Launcher {
 	home, _ := os.UserHomeDir()
 	logDir := filepath.Join(home, ".config", "devproxy", "logs")
-	_ = os.MkdirAll(logDir, 0755)
+	_ = os.MkdirAll(logDir, 0750)
 
 	pidsDir := filepath.Join(home, ".config", "devproxy", "pids")
-	_ = os.MkdirAll(pidsDir, 0755)
+	_ = os.MkdirAll(pidsDir, 0750)
 
 	return &Launcher{
 		reg:       reg,
@@ -61,7 +61,7 @@ func (l *Launcher) Launch(rawName string) error {
 	}
 
 	logFile := filepath.Join(l.logDir, fmt.Sprintf("%s.log", name))
-	lf, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	lf, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("failed to open log file %s: %w", logFile, err)
 	}
@@ -84,7 +84,7 @@ func (l *Launcher) Launch(rawName string) error {
 	pgid, pgidErr := syscall.Getpgid(cmd.Process.Pid)
 	if pgidErr == nil {
 		pidFile := filepath.Join(l.pidsDir, fmt.Sprintf("%s.pid", name))
-		_ = os.WriteFile(pidFile, []byte(fmt.Sprintf("%d %d\n", cmd.Process.Pid, pgid)), 0644)
+		_ = os.WriteFile(pidFile, []byte(fmt.Sprintf("%d %d\n", cmd.Process.Pid, pgid)), 0600)
 	}
 
 	// Asynchronously monitor process termination
