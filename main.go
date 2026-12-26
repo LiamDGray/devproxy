@@ -111,6 +111,9 @@ func runCLI(args []string, out io.Writer) error {
 		}
 
 		handler := NewProxyHandler(reg, *port)
+		stopReaper := make(chan struct{})
+		defer close(stopReaper)
+		handler.launcher.StartIdleReaper(30*time.Second, stopReaper)
 		addr := fmt.Sprintf("%s:%d", *bind, *port)
 		fmt.Fprintf(out, "DevProxy listening on http://%s (dashboard at http://localhost:%d)\n", addr, *port)
 		return newHTTPServer(addr, handler).ListenAndServe()
@@ -209,6 +212,7 @@ func runCLI(args []string, out io.Writer) error {
 		launchCmd := fs.String("launch", "", "Command to launch the service")
 		launchDir := fs.String("dir", "", "Working directory for launch_cmd")
 		stopCmd := fs.String("stop", "", "Command to stop the service")
+		idleTimeout := fs.Int("idle-timeout", 0, "Stop service automatically after N idle seconds (0 disables)")
 		noFrontend := fs.Bool("no-frontend", false, "Service has no web frontend; render README.md as HTML")
 		asJSON := fs.Bool("json", false, "Output as JSON")
 		proxyPort := fs.Int("port", 8000, "DevProxy main listening port")
@@ -239,7 +243,7 @@ func runCLI(args []string, out io.Writer) error {
 			return err
 		}
 
-		if *launchCmd != "" || *launchDir != "" || *stopCmd != "" || *noFrontend {
+		if *launchCmd != "" || *launchDir != "" || *stopCmd != "" || *idleTimeout > 0 || *noFrontend {
 			if *launchCmd != "" {
 				entry.LaunchCmd = *launchCmd
 			}
@@ -248,6 +252,9 @@ func runCLI(args []string, out io.Writer) error {
 			}
 			if *stopCmd != "" {
 				entry.StopCmd = *stopCmd
+			}
+			if *idleTimeout > 0 {
+				entry.IdleTimeoutSec = *idleTimeout
 			}
 			if *noFrontend {
 				entry.NoFrontend = *noFrontend
@@ -278,6 +285,7 @@ func runCLI(args []string, out io.Writer) error {
 		launchCmd := fs.String("launch", "", "Command to launch the service")
 		launchDir := fs.String("dir", "", "Working directory for launch_cmd")
 		stopCmd := fs.String("stop", "", "Command to stop the service")
+		idleTimeout := fs.Int("idle-timeout", 0, "Stop service automatically after N idle seconds (0 disables)")
 		noFrontend := fs.Bool("no-frontend", false, "Service has no web frontend; render README.md as HTML")
 		config := fs.String("config", "", "Path to routes.json")
 		if err := fs.Parse(reorderArgs(fs, cmdArgs)); err != nil {
@@ -305,8 +313,9 @@ func runCLI(args []string, out io.Writer) error {
 			HealthPath:  *health,
 			LaunchCmd:   *launchCmd,
 			LaunchDir:   *launchDir,
-			StopCmd:     *stopCmd,
-			NoFrontend:  *noFrontend,
+			StopCmd:        *stopCmd,
+			IdleTimeoutSec: *idleTimeout,
+			NoFrontend:     *noFrontend,
 		}
 		if err := reg.Upsert(entry); err != nil {
 			return err

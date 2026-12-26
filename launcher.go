@@ -14,6 +14,8 @@ type Launcher struct {
 	reg       *Registry
 	mu        sync.Mutex
 	processes map[string]*exec.Cmd
+	lastSeen  map[string]time.Time
+	now       func() time.Time
 	logDir    string
 	pidsDir   string
 }
@@ -29,9 +31,68 @@ func NewLauncher(reg *Registry) *Launcher {
 	return &Launcher{
 		reg:       reg,
 		processes: make(map[string]*exec.Cmd),
+		lastSeen:  make(map[string]time.Time),
+		now:       time.Now,
 		logDir:    logDir,
 		pidsDir:   pidsDir,
 	}
+}
+
+func (l *Launcher) Touch(rawName string) {
+	name := sanitizeName(rawName)
+	l.mu.Lock()
+	l.lastSeen[name] = l.now()
+	l.mu.Unlock()
+}
+
+func (l *Launcher) ReapIdle(healthFn func(port int, path string) bool, stopFn func(name string) error) []string {
+	entries := l.reg.List()
+	now := l.now()
+	var toStop []string
+
+	l.mu.Lock()
+	for _, entry := range entries {
+		if entry.IdleTimeoutSec <= 0 || entry.StopCmd == "" {
+			continue
+		}
+		last, seen := l.lastSeen[entry.Name]
+		if !seen {
+			if healthFn(entry.Port, entry.HealthPath) {
+				l.lastSeen[entry.Name] = now
+			}
+			continue
+		}
+		if now.Sub(last) >= time.Duration(entry.IdleTimeoutSec)*time.Second {
+			if healthFn(entry.Port, entry.HealthPath) {
+				toStop = append(toStop, entry.Name)
+			}
+			delete(l.lastSeen, entry.Name)
+		}
+	}
+	l.mu.Unlock()
+
+	var reaped []string
+	for _, name := range toStop {
+		if err := stopFn(name); err == nil {
+			reaped = append(reaped, name)
+		}
+	}
+	return reaped
+}
+
+func (l *Launcher) StartIdleReaper(interval time.Duration, stopCh <-chan struct{}) {
+	ticker := time.NewTicker(interval)
+	go func() {
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				l.ReapIdle(checkServiceHealth, l.Stop)
+			case <-stopCh:
+				return
+			}
+		}
+	}()
 }
 
 func (l *Launcher) Launch(rawName string) error {
@@ -80,6 +141,7 @@ func (l *Launcher) Launch(rawName string) error {
 	}
 
 	l.processes[name] = cmd
+	l.lastSeen[name] = l.now()
 
 	pgid, pgidErr := syscall.Getpgid(cmd.Process.Pid)
 	if pgidErr == nil {

@@ -311,11 +311,25 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !checkServiceHealth(entry.Port, entry.HealthPath) {
 		if entry.LaunchCmd != "" {
 			_ = h.launcher.Launch(entry.Name)
+			if isAPIRequest(r) {
+				const retryAfterSec = 20
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfterSec))
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"status":      "starting",
+					"service":     entry.Name,
+					"retry_after": retryAfterSec,
+					"error":       fmt.Sprintf("Service %s is starting; retry after %d seconds.", entry.Name, retryAfterSec),
+				})
+				return
+			}
 			h.serveSplash(w, entry)
 			return
 		}
 	}
 
+	h.launcher.Touch(entry.Name)
 	proxy := h.getReverseProxy(entry.Port)
 	w = &redirectRewriter{
 		ResponseWriter: w,
@@ -426,6 +440,19 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		http.NotFound(w, r)
 	}
+}
+
+func isAPIRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return true
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json") {
+		return true
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		return true
+	}
+	return false
 }
 
 func (h *ProxyHandler) serveSplash(w http.ResponseWriter, entry RouteEntry) {

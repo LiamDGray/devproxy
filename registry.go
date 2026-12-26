@@ -21,10 +21,11 @@ type RouteEntry struct {
 	Port        int       `json:"port"`
 	Description string    `json:"description,omitempty"`
 	HealthPath  string    `json:"health_path,omitempty"`
-	LaunchCmd   string    `json:"launch_cmd,omitempty"`
-	LaunchDir   string    `json:"launch_dir,omitempty"`
-	StopCmd     string    `json:"stop_cmd,omitempty"`
-	NoFrontend  bool      `json:"no_frontend,omitempty"`
+	LaunchCmd      string    `json:"launch_cmd,omitempty"`
+	LaunchDir      string    `json:"launch_dir,omitempty"`
+	StopCmd        string    `json:"stop_cmd,omitempty"`
+	IdleTimeoutSec int       `json:"idle_timeout_sec,omitempty"`
+	NoFrontend     bool      `json:"no_frontend,omitempty"`
 	ForwardAuth string    `json:"forward_auth,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
@@ -258,6 +259,9 @@ func (r *Registry) Upsert(entry RouteEntry) error {
 	}
 	if entry.StopCmd != "" {
 		existing.StopCmd = entry.StopCmd
+	}
+	if entry.IdleTimeoutSec > 0 {
+		existing.IdleTimeoutSec = entry.IdleTimeoutSec
 	}
 	if entry.ForwardAuth != "" {
 		existing.ForwardAuth = entry.ForwardAuth
