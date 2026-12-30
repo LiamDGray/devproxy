@@ -477,10 +477,11 @@ func TestAPILaunchAndStop(t *testing.T) {
 	_ = reg.Upsert(RouteEntry{
 		Name:      "api-controlled-app",
 		Port:      testPort,
-		LaunchCmd: fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
+		LaunchCmd: testHTTPServerCommand(t, testPort),
 	})
 
 	handler := NewProxyHandler(reg, 8000)
+	t.Cleanup(func() { _ = handler.launcher.Stop("api-controlled-app") })
 
 	// 1. POST /api/routes/api-controlled-app/launch
 	reqLaunch := httptest.NewRequest("POST", "http://localhost:8000/api/routes/api-controlled-app/launch", nil)
@@ -532,10 +533,11 @@ func TestOnDemandLaunchSplash(t *testing.T) {
 		Name:        "ondemand-app",
 		Port:        testPort,
 		Description: "Auto waking app",
-		LaunchCmd:   fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
+		LaunchCmd:   testHTTPServerCommand(t, testPort),
 	})
 
 	handler := NewProxyHandler(reg, 8000)
+	t.Cleanup(func() { _ = handler.launcher.Stop("ondemand-app") })
 
 	// App is initially offline -> request should trigger launch and return splash screen
 	req := httptest.NewRequest("GET", "http://localhost:8000/ondemand-app", nil)
@@ -550,8 +552,22 @@ func TestOnDemandLaunchSplash(t *testing.T) {
 		t.Errorf("expected splash screen to contain 'Starting ondemand-app', got: %s", bodyStr)
 	}
 
+	started := false
+	for i := 0; i < 30; i++ {
+		if checkServiceHealth(testPort, "/") {
+			started = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !started {
+		t.Fatalf("on-demand service failed to start on port %d within 3s", testPort)
+	}
+
 	// Clean up by stopping
-	_ = handler.launcher.Stop("ondemand-app")
+	if err := handler.launcher.Stop("ondemand-app"); err != nil {
+		t.Errorf("failed to stop on-demand service: %v", err)
+	}
 }
 
 func TestNoFrontendServiceRendersReadme(t *testing.T) {
@@ -610,8 +626,8 @@ func testRenderMarkdownWithMermaid(t *testing.T) {
 	if !strings.Contains(htmlOutput, `class="mermaid"`) {
 		t.Errorf("expected HTML to contain mermaid div, got: %s", htmlOutput)
 	}
-	if !strings.Contains(htmlOutput, "graph TD;\n    A-->B;") {
-		t.Errorf("expected HTML to contain mermaid code, got: %s", htmlOutput)
+	if !strings.Contains(htmlOutput, "graph TD;\n    A--&gt;B;") {
+		t.Errorf("expected HTML to contain escaped mermaid code, got: %s", htmlOutput)
 	}
 }
 
@@ -658,7 +674,6 @@ func TestDashboardContainsListViewAndSortableColumns(t *testing.T) {
 		t.Errorf("expected dashboard to support sorting by category kind")
 	}
 }
-
 
 func TestInspectRepoMetadata(t *testing.T) {
 	// 1. Empty directory (none)
@@ -711,14 +726,31 @@ func TestInspectRepoMetadata(t *testing.T) {
 		t.Errorf("expected CommitCount > 0 for subdirectory of git repo, got %d", metaSub.CommitCount)
 	}
 
-	// 6. Empty dir fallback to ~/src/<Name>
-	homeDir, _ := os.UserHomeDir()
+	// 6. Empty dir fallback to $HOME/src/<Name>, isolated from the real user home
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	srcDir := filepath.Join(homeDir, "src", "chief-agent")
-	if fi, err := os.Stat(srcDir); err == nil && fi.IsDir() {
-		metaFallback := inspectRepoMetadata("", RouteEntry{Name: "chief-agent"})
-		if metaFallback.CommitCount == 0 {
-			t.Errorf("expected CommitCount > 0 for chief-agent fallback, got %d", metaFallback.CommitCount)
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatalf("failed to create fallback repo dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "file.txt"), []byte("content"), 0644); err != nil {
+		t.Fatalf("failed to write fallback repo file: %v", err)
+	}
+	for _, args := range [][]string{
+		{"git", "-C", srcDir, "init"},
+		{"git", "-C", srcDir, "config", "user.email", "test@test.com"},
+		{"git", "-C", srcDir, "config", "user.name", "Tester"},
+		{"git", "-C", srcDir, "add", "."},
+		{"git", "-C", srcDir, "commit", "-m", "init"},
+	} {
+		if err := exec.Command(args[0], args[1:]...).Run(); err != nil {
+			t.Fatalf("failed to prepare fallback repo (%v): %v", args, err)
 		}
+	}
+	metaFallback := inspectRepoMetadata("", RouteEntry{Name: "chief-agent"})
+	if metaFallback.CommitCount == 0 {
+		t.Errorf("expected CommitCount > 0 for chief-agent fallback, got %d", metaFallback.CommitCount)
 	}
 
 	// 7. Headless server with code, launch command, and README (NoFrontend: true -> readme_only)
@@ -819,8 +851,3 @@ func TestForwardAuthMiddleware(t *testing.T) {
 		t.Errorf("expected backend response, got %s", w.Body.String())
 	}
 }
-
-
-
-
-

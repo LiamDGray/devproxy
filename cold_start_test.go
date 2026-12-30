@@ -17,7 +17,7 @@ func TestColdStartAPIRequestReturns503RetryAfterJSON(t *testing.T) {
 	}
 	err = reg.Upsert(RouteEntry{
 		Name:       "qwen4-uncensored",
-		Port:       18991, // guaranteed unreachable
+		Port:       getFreeTestPort(t),
 		HealthPath: "/health",
 		LaunchCmd:  "true",
 		NoFrontend: true,
@@ -64,7 +64,7 @@ func TestColdStartGETAcceptJSONReturns503(t *testing.T) {
 	}
 	_ = reg.Upsert(RouteEntry{
 		Name:       "api-svc",
-		Port:       18992,
+		Port:       getFreeTestPort(t),
 		HealthPath: "/health",
 		LaunchCmd:  "true",
 	})

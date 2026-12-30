@@ -83,6 +83,10 @@ type redirectRewriter struct {
 	prefix string
 }
 
+func (rw *redirectRewriter) Unwrap() http.ResponseWriter {
+	return rw.ResponseWriter
+}
+
 func (rw *redirectRewriter) WriteHeader(statusCode int) {
 	if loc := rw.Header().Get("Location"); loc != "" {
 		// Only rewrite relative paths starting with /
@@ -182,10 +186,9 @@ func (h *ProxyHandler) executeForwardAuth(w http.ResponseWriter, r *http.Request
 		authReq.Header.Set("X-Original-Token", token)
 	}
 
-	// Propagate caller and upstream auth headers
+	// Propagate caller and upstream auth headers, but never trust the client's
+	// own forwarding headers: derive X-Forwarded-For from the peer address.
 	headersToForward := []string{
-		"CF-Connecting-IP",
-		"X-Forwarded-For",
 		"X-Worker-Secret",
 		"Cf-Access-Jwt-Assertion",
 		"X-Admin-Key",
@@ -197,9 +200,17 @@ func (h *ProxyHandler) executeForwardAuth(w http.ResponseWriter, r *http.Request
 			authReq.Header.Set(hdr, val)
 		}
 	}
+	peerIP, _, splitErr := net.SplitHostPort(r.RemoteAddr)
+	if splitErr != nil {
+		peerIP = r.RemoteAddr
+	}
+	authReq.Header.Set("X-Forwarded-For", peerIP)
 
 	client := http.Client{
 		Timeout: 5 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 	resp, err := client.Do(authReq)
 	if err != nil {
@@ -467,6 +478,17 @@ func (h *ProxyHandler) serveSplash(w http.ResponseWriter, entry RouteEntry) {
 	})
 }
 
+func readRegularFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file: %s", path)
+	}
+	return os.ReadFile(path)
+}
+
 func (h *ProxyHandler) serveReadmeDocs(w http.ResponseWriter, entry RouteEntry) {
 	readmeContent := ""
 	readmeFound := false
@@ -480,7 +502,7 @@ func (h *ProxyHandler) serveReadmeDocs(w http.ResponseWriter, entry RouteEntry) 
 			filepath.Join(entry.LaunchDir, "README"),
 		}
 		for _, c := range candidates {
-			if data, err := os.ReadFile(c); err == nil && len(data) > 0 {
+			if data, err := readRegularFile(c); err == nil && len(data) > 0 {
 				readmeContent = string(data)
 				readmeFound = true
 				break
@@ -509,6 +531,26 @@ func (h *ProxyHandler) serveReadmeDocs(w http.ResponseWriter, entry RouteEntry) 
 	})
 }
 
+func isSafeMarkdownURL(raw string) bool {
+	raw = strings.TrimSpace(html.UnescapeString(raw))
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "" {
+		return true
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "mailto":
+		return true
+	default:
+		return false
+	}
+}
+
 func renderMarkdownToHTML(input string) template.HTML {
 	lines := strings.Split(input, "\n")
 	var out strings.Builder
@@ -531,8 +573,20 @@ func renderMarkdownToHTML(input string) template.HTML {
 
 	formatInline := func(s string) string {
 		s = html.EscapeString(s)
-		s = reImage.ReplaceAllString(s, `<img src="$2" alt="$1" style="max-width:100%;border-radius:6px;margin:0.5rem 0;" />`)
-		s = reLink.ReplaceAllString(s, `<a href="$2" target="_blank" style="color:#818cf8;text-decoration:underline;">$1</a>`)
+		s = reImage.ReplaceAllStringFunc(s, func(match string) string {
+			parts := reImage.FindStringSubmatch(match)
+			if len(parts) != 3 || !isSafeMarkdownURL(parts[2]) {
+				return match
+			}
+			return fmt.Sprintf(`<img src="%s" alt="%s" style="max-width:100%%;border-radius:6px;margin:0.5rem 0;" />`, parts[2], parts[1])
+		})
+		s = reLink.ReplaceAllStringFunc(s, func(match string) string {
+			parts := reLink.FindStringSubmatch(match)
+			if len(parts) != 3 || !isSafeMarkdownURL(parts[2]) {
+				return match
+			}
+			return fmt.Sprintf(`<a href="%s" target="_blank" style="color:#818cf8;text-decoration:underline;">%s</a>`, parts[2], parts[1])
+		})
 		s = reCode.ReplaceAllString(s, `<code style="background:#1e293b;padding:0.2rem 0.4rem;border-radius:4px;color:#f43f5e;font-size:0.9em;">$1</code>`)
 		s = reBold.ReplaceAllString(s, `<strong>$1</strong>`)
 		s = reItalic.ReplaceAllString(s, `<em>$1</em>`)
@@ -570,7 +624,7 @@ func renderMarkdownToHTML(input string) template.HTML {
 
 		if inCode {
 			if isMermaid {
-				out.WriteString(line)
+				out.WriteString(html.EscapeString(line))
 				out.WriteString("\n")
 			} else {
 				out.WriteString(html.EscapeString(line))
@@ -1648,5 +1702,3 @@ const readmeHTML = `<!DOCTYPE html>
   </script>
 </body>
 </html>`
-
-

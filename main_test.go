@@ -225,5 +225,3 @@ func TestCLIInitCommand(t *testing.T) {
 		t.Errorf("expected StopCmd 'make stop', got %q", entry.StopCmd)
 	}
 }
-
-

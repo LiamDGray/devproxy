@@ -307,12 +307,12 @@ func runCLI(args []string, out io.Writer) error {
 		}
 
 		entry := RouteEntry{
-			Name:        name,
-			Port:        port,
-			Description: *desc,
-			HealthPath:  *health,
-			LaunchCmd:   *launchCmd,
-			LaunchDir:   *launchDir,
+			Name:           name,
+			Port:           port,
+			Description:    *desc,
+			HealthPath:     *health,
+			LaunchCmd:      *launchCmd,
+			LaunchDir:      *launchDir,
 			StopCmd:        *stopCmd,
 			IdleTimeoutSec: *idleTimeout,
 			NoFrontend:     *noFrontend,

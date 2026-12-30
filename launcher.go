@@ -21,11 +21,14 @@ type Launcher struct {
 }
 
 func NewLauncher(reg *Registry) *Launcher {
-	home, _ := os.UserHomeDir()
-	logDir := filepath.Join(home, ".config", "devproxy", "logs")
+	baseDir, err := configDir()
+	if err != nil {
+		baseDir = filepath.Join(".config", "devproxy")
+	}
+	logDir := filepath.Join(baseDir, "logs")
 	_ = os.MkdirAll(logDir, 0750)
 
-	pidsDir := filepath.Join(home, ".config", "devproxy", "pids")
+	pidsDir := filepath.Join(baseDir, "pids")
 	_ = os.MkdirAll(pidsDir, 0750)
 
 	return &Launcher{
@@ -116,7 +119,7 @@ func (l *Launcher) Launch(rawName string) error {
 	// Check if already spawned
 	if cmd, exists := l.processes[name]; exists && cmd.Process != nil {
 		// Check if process is still alive
-		if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
+		if err := signalProcess(cmd.Process.Pid, syscall.Signal(0)); err == nil {
 			return nil
 		}
 	}
@@ -131,7 +134,7 @@ func (l *Launcher) Launch(rawName string) error {
 	if entry.LaunchDir != "" {
 		cmd.Dir = entry.LaunchDir
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureProcessGroup(cmd)
 	cmd.Stdout = lf
 	cmd.Stderr = lf
 
@@ -143,7 +146,7 @@ func (l *Launcher) Launch(rawName string) error {
 	l.processes[name] = cmd
 	l.lastSeen[name] = l.now()
 
-	pgid, pgidErr := syscall.Getpgid(cmd.Process.Pid)
+	pgid, pgidErr := getProcessGroupID(cmd.Process.Pid)
 	if pgidErr == nil {
 		pidFile := filepath.Join(l.pidsDir, fmt.Sprintf("%s.pid", name))
 		_ = os.WriteFile(pidFile, []byte(fmt.Sprintf("%d %d\n", cmd.Process.Pid, pgid)), 0600)
@@ -192,11 +195,11 @@ func (l *Launcher) Stop(rawName string) error {
 	l.mu.Unlock()
 
 	if hasProcess && cmd.Process != nil {
-		pgid, err := syscall.Getpgid(cmd.Process.Pid)
+		pgid, err := getProcessGroupID(cmd.Process.Pid)
 		if err == nil {
-			_ = syscall.Kill(-pgid, syscall.SIGTERM)
+			_ = signalProcessGroup(pgid, syscall.SIGTERM)
 		} else {
-			_ = cmd.Process.Signal(syscall.SIGTERM)
+			_ = signalProcess(cmd.Process.Pid, syscall.SIGTERM)
 		}
 
 		// Wait briefly then SIGKILL if needed
@@ -210,7 +213,7 @@ func (l *Launcher) Stop(rawName string) error {
 		case <-done:
 		case <-time.After(1 * time.Second):
 			if pgid > 0 {
-				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				_ = signalProcessGroup(pgid, syscall.SIGKILL)
 			} else {
 				_ = cmd.Process.Kill()
 			}
@@ -223,16 +226,16 @@ func (l *Launcher) Stop(rawName string) error {
 		var pid, pgid int
 		if _, err := fmt.Sscanf(string(pidData), "%d %d", &pid, &pgid); err == nil {
 			if pgid > 0 {
-				_ = syscall.Kill(-pgid, syscall.SIGTERM)
+				_ = signalProcessGroup(pgid, syscall.SIGTERM)
 				time.Sleep(100 * time.Millisecond)
-				if err := syscall.Kill(-pgid, syscall.Signal(0)); err == nil {
-					_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				if err := signalProcessGroup(pgid, syscall.Signal(0)); err == nil {
+					_ = signalProcessGroup(pgid, syscall.SIGKILL)
 				}
 			} else if pid > 0 {
-				_ = syscall.Kill(pid, syscall.SIGTERM)
+				_ = signalProcess(pid, syscall.SIGTERM)
 				time.Sleep(100 * time.Millisecond)
-				if err := syscall.Kill(pid, syscall.Signal(0)); err == nil {
-					_ = syscall.Kill(pid, syscall.SIGKILL)
+				if err := signalProcess(pid, syscall.Signal(0)); err == nil {
+					_ = signalProcess(pid, syscall.SIGKILL)
 				}
 			}
 		}

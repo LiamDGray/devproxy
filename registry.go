@@ -17,18 +17,18 @@ const (
 )
 
 type RouteEntry struct {
-	Name        string    `json:"name"`
-	Port        int       `json:"port"`
-	Description string    `json:"description,omitempty"`
-	HealthPath  string    `json:"health_path,omitempty"`
+	Name           string    `json:"name"`
+	Port           int       `json:"port"`
+	Description    string    `json:"description,omitempty"`
+	HealthPath     string    `json:"health_path,omitempty"`
 	LaunchCmd      string    `json:"launch_cmd,omitempty"`
 	LaunchDir      string    `json:"launch_dir,omitempty"`
 	StopCmd        string    `json:"stop_cmd,omitempty"`
 	IdleTimeoutSec int       `json:"idle_timeout_sec,omitempty"`
 	NoFrontend     bool      `json:"no_frontend,omitempty"`
-	ForwardAuth string    `json:"forward_auth,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ForwardAuth    string    `json:"forward_auth,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type Registry struct {
@@ -55,11 +55,11 @@ func sanitizeName(name string) string {
 
 func NewRegistry(filePath string) (*Registry, error) {
 	if filePath == "" {
-		home, err := os.UserHomeDir()
+		dir, err := configDir()
 		if err != nil {
-			return nil, fmt.Errorf("failed to determine user home directory: %w", err)
+			return nil, fmt.Errorf("failed to determine config directory: %w", err)
 		}
-		filePath = filepath.Join(home, ".config", "devproxy", "routes.json")
+		filePath = filepath.Join(dir, "routes.json")
 	}
 
 	reg := &Registry{
@@ -173,6 +173,7 @@ func (r *Registry) Allocate(rawName, description, healthPath string) (RouteEntry
 
 	now := time.Now()
 	if existing, found := r.routes[name]; found {
+		original := existing
 		if description != "" {
 			existing.Description = description
 		}
@@ -181,7 +182,10 @@ func (r *Registry) Allocate(rawName, description, healthPath string) (RouteEntry
 		}
 		existing.UpdatedAt = now
 		r.routes[name] = existing
-		_ = r.saveLocked()
+		if err := r.saveLocked(); err != nil {
+			r.routes[name] = original
+			return RouteEntry{}, err
+		}
 		return existing, nil
 	}
 
@@ -218,6 +222,7 @@ func (r *Registry) Allocate(rawName, description, healthPath string) (RouteEntry
 
 	r.routes[name] = entry
 	if err := r.saveLocked(); err != nil {
+		delete(r.routes, name)
 		return RouteEntry{}, err
 	}
 

@@ -185,5 +185,3 @@ func TestUpsertWithLaunchConfig(t *testing.T) {
 		t.Errorf("loaded entry mismatch: %+v", loaded)
 	}
 }
-
-

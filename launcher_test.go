@@ -28,19 +28,20 @@ func TestLauncherStartAndStop(t *testing.T) {
 
 	testPort := getFreeTestPort(t)
 
-	// Register a mock HTTP server using python3 -m http.server
+	// Register a mock HTTP server served by the Go test binary itself.
 	err = reg.Upsert(RouteEntry{
 		Name:        "test-server",
 		Port:        testPort,
 		Description: "Mock test server",
 		HealthPath:  "/",
-		LaunchCmd:   fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
+		LaunchCmd:   testHTTPServerCommand(t, testPort),
 	})
 	if err != nil {
 		t.Fatalf("failed to upsert route: %v", err)
 	}
 
 	launcher := NewLauncher(reg)
+	t.Cleanup(func() { _ = launcher.Stop("test-server") })
 
 	// 1. Launch
 	err = launcher.Launch("test-server")
@@ -84,31 +85,45 @@ func TestLauncherStartAndStop(t *testing.T) {
 func TestLauncherCustomStopCommand(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
+	reg, err := NewRegistry(configPath)
+	if err != nil {
+		t.Fatalf("failed to create registry: %v", err)
+	}
 
 	testPort := getFreeTestPort(t)
 	markerFile := filepath.Join(tmpDir, "stopped.marker")
 
-	_ = reg.Upsert(RouteEntry{
-		Name:        "custom-stop-app",
-		Port:        testPort,
-		LaunchCmd:   fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
-		StopCmd:     fmt.Sprintf("touch %s && fuser -k -n tcp %d", markerFile, testPort),
+	err = reg.Upsert(RouteEntry{
+		Name:      "custom-stop-app",
+		Port:      testPort,
+		LaunchCmd: testHTTPServerCommand(t, testPort),
+		StopCmd:   fmt.Sprintf("touch %s", shellQuote(markerFile)),
 	})
+	if err != nil {
+		t.Fatalf("failed to upsert route: %v", err)
+	}
 
 	launcher := NewLauncher(reg)
-	_ = launcher.Launch("custom-stop-app")
+	t.Cleanup(func() { _ = launcher.Stop("custom-stop-app") })
+	if err := launcher.Launch("custom-stop-app"); err != nil {
+		t.Fatalf("failed to launch: %v", err)
+	}
 
+	started := false
 	for i := 0; i < 30; i++ {
 		if checkServiceHealth(testPort, "/") {
+			started = true
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	if !started {
+		t.Fatalf("server failed to start on port %d within 3s", testPort)
+	}
 
-	_ = launcher.Stop("custom-stop-app")
-
-	time.Sleep(200 * time.Millisecond)
+	if err := launcher.Stop("custom-stop-app"); err != nil {
+		t.Fatalf("failed to stop: %v", err)
+	}
 	if !fileExists(markerFile) {
 		t.Errorf("expected marker file %s to be created by StopCmd", markerFile)
 	}
@@ -130,7 +145,7 @@ func TestLauncherDeterministicProcessGroupSurvival(t *testing.T) {
 		Port:        testPort,
 		Description: "Mock daemon without custom stop command",
 		HealthPath:  "/",
-		LaunchCmd:   fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
+		LaunchCmd:   testHTTPServerCommand(t, testPort),
 	})
 	if err != nil {
 		t.Fatalf("failed to upsert route: %v", err)
@@ -156,6 +171,7 @@ func TestLauncherDeterministicProcessGroupSurvival(t *testing.T) {
 
 	// Instantiate a FRESH launcher (simulating DevProxy daemon restart)
 	launcher2 := NewLauncher(reg)
+	t.Cleanup(func() { _ = launcher2.Stop("daemon-survivor") })
 
 	// Stop using the fresh launcher instance
 	if err := launcher2.Stop("daemon-survivor"); err != nil {
