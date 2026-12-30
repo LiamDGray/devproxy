@@ -1,8 +1,6 @@
 # DevProxy
 
 [![CI](https://github.com/LiamDGray/devproxy/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LiamDGray/devproxy/actions/workflows/ci.yml?query=branch%3Amain)
-[![Go version](https://img.shields.io/github/go-mod/go-version/LiamDGray/devproxy)](https://github.com/LiamDGray/devproxy/blob/main/go.mod)
-[![License](https://img.shields.io/github/license/LiamDGray/devproxy)](LICENSE)
 
 > **Lightweight local reverse proxy, port allocator, and service coordinator for multi-project development and AI coding agents.**
 
