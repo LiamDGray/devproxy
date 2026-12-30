@@ -15,7 +15,8 @@ These are development signals, not a security audit or a production proof.
 
 The suite uses isolated temporary HOME/XDG/cache directories in the recorded runs.
 `staticcheck`, `govulncheck`, `golangci-lint`, and `gosec` are run automatically if they
-are already installed; otherwise the script skips them with a message.
+are already installed; otherwise the script skips them with a message. Install the pinned
+versions into `.tools/bin` with `./scripts/install_analysis_tools.sh`.
 
 ## Current results
 
@@ -24,7 +25,7 @@ are already installed; otherwise the script skips them with a message.
 | `gofmt` on tracked Go files | clean |
 | `go vet ./...` | PASS |
 | `go test ./...` | PASS (16.8s) |
-| coverage (`go test -coverprofile`) | **79.0%** root package; **78.1%** total across packages (`demo/app` has no tests) |
+| coverage (`go test -coverprofile`) | **79.1%** root package; **78.1%** total across packages (`demo/app` has no tests) |
 | `go test -shuffle=on -count=1 ./...` | PASS |
 | `go test -race ./...` | PASS (~18.9s) with `CC=cc`; the default `gcc` wrapper in this environment lacked `stddef.h` |
 | Fuzz `FuzzSanitizeName` (5s) | PASS; ~78,008 execs |
@@ -35,7 +36,9 @@ are already installed; otherwise the script skips them with a message.
 | Fuzz `FuzzDecodeRouteList` (5s) | PASS; ~103,150 execs |
 | Fuzz `FuzzIsAllowedHost` (5s) | PASS; ~58,399 execs |
 | `govulncheck@v1.11.0` (Go 1.26.12) | **No vulnerabilities found.** Go toolchain upgrade resolved the prior 57 standard-library findings (issue #8). |
-| staticcheck / golangci-lint / gosec | not installed; tracked in issue #9 |
+| staticcheck v0.8.2 | PASS |
+| gosec v2.31.0 | PASS (16 documented `#nosec` annotations) |
+| golangci-lint v2.16.0 | PASS (0 issues) |
 
 ## Benchmarks
 
@@ -73,7 +76,6 @@ costs, not for comparing machines or claiming production throughput.
 
 Tracked as repository issues:
 
-- **#9:** add pinned `staticcheck`, `golangci-lint`, and `gosec` checks.
 - **#10:** load-test a real `devproxy serve` process with an external HTTP load generator
   and collect `pprof` CPU/memory/trace profiles.
 - **#11:** add soak tests for the idle reaper, launch/stop cycles, and registry reloads.

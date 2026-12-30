@@ -31,7 +31,7 @@ maturity, release signing, and maintainership matter too.
   The release workflow builds each asset and publishes a per-asset SHA-256 checksum.
 - **Local tooling:** pre-commit secret scans (`detect-private-key`, `detect-secrets`) run
   on commit/push. They are developer-side checks, not a substitute for CI review.
-- **Static-analysis status:** with Go 1.26.12, `govulncheck@v1.11.0` reports no vulnerabilities. The earlier Go 1.23.2 scan found 57 reachable standard-library issues, resolved by the toolchain upgrade (issue #8).
+- **Static-analysis status:** with Go 1.26.12, `govulncheck@v1.11.0` reports no vulnerabilities; `staticcheck v0.8.2`, `gosec v2.31.0`, and `golangci-lint v2.16.0` pass (gosec has 16 documented `#nosec` justifications for trusted local paths/commands and the security-token cookie). The earlier Go 1.23.2 scan found 57 reachable standard-library issues, resolved by the toolchain upgrade (issue #8).
 - **Runtime inputs/features:** proxied applications, optional `forward_auth` services, the
   Mermaid CDN (`https://cdn.jsdelivr.net/...`), and optional external tools:
   `bash` or `cmd` for launch/stop commands, `make` and Podman/krun for generated
@@ -61,6 +61,7 @@ maturity, release signing, and maintainership matter too.
 ## Mitigations already present
 
 - No third-party Go modules in DevProxy; no runtime package download or plugin system.
+- Pinned dev-only analyzers run in CI; they are not runtime dependencies.
 - GitHub Actions pinned to commit SHAs instead of moving tags.
 - Release assets get SHA-256 checksums.
 - CI runs tests on Linux, macOS, and Windows, vet and race detection on Linux, and cross-builds the release matrix.

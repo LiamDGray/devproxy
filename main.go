@@ -71,7 +71,7 @@ func detectMakefileCommands(dir string, launchCmd, stopCmd *string) {
 	}
 	candidates := []string{filepath.Join(dir, "Makefile"), filepath.Join(dir, "makefile")}
 	for _, f := range candidates {
-		data, err := os.ReadFile(f)
+		data, err := os.ReadFile(f) // #nosec G304 -- f is a Makefile candidate under the trusted launch directory
 		if err != nil {
 			continue
 		}
@@ -173,7 +173,7 @@ func runCLI(args []string, out io.Writer) error {
 		defer close(stopReaper)
 		handler.launcher.StartIdleReaper(30*time.Second, stopReaper)
 		addr := fmt.Sprintf("%s:%d", *bind, *port)
-		fmt.Fprintf(out, "DevProxy listening on http://%s (dashboard at http://localhost:%d)\n", addr, *port)
+		_, _ = fmt.Fprintf(out, "DevProxy listening on http://%s (dashboard at http://localhost:%d)\n", addr, *port)
 		return newHTTPServer(addr, handler).ListenAndServe()
 
 	case "port":
@@ -196,7 +196,7 @@ func runCLI(args []string, out io.Writer) error {
 		if !found {
 			return fmt.Errorf("service %s not found in registry", name)
 		}
-		fmt.Fprintln(out, entry.Port)
+		_, _ = fmt.Fprintln(out, entry.Port)
 		return nil
 
 	case "init":
@@ -233,9 +233,9 @@ func runCLI(args []string, out io.Writer) error {
 			if err := os.WriteFile(makefilePath, []byte(content), 0600); err != nil {
 				return fmt.Errorf("failed to write %s: %w", makefilePath, err)
 			}
-			fmt.Fprintf(out, "Created %s (profile: %s)\n", makefilePath, *lang)
+			_, _ = fmt.Fprintf(out, "Created %s (profile: %s)\n", makefilePath, *lang)
 		} else {
-			fmt.Fprintf(out, "%s already exists; preserving existing Makefile\n", makefilePath)
+			_, _ = fmt.Fprintf(out, "%s already exists; preserving existing Makefile\n", makefilePath)
 		}
 
 		reg, err := NewRegistry(*config)
@@ -259,7 +259,7 @@ func runCLI(args []string, out io.Writer) error {
 			return err
 		}
 
-		fmt.Fprintf(out, "Initialized %s on port %d -> http://localhost:8000/%s\n", entry.Name, entry.Port, entry.Name)
+		_, _ = fmt.Fprintf(out, "Initialized %s on port %d -> http://localhost:8000/%s\n", entry.Name, entry.Port, entry.Name)
 		return nil
 
 	case "alloc":
@@ -324,7 +324,7 @@ func runCLI(args []string, out io.Writer) error {
 		}
 
 		// Simple output: just the allocated port for `PORT=$(devproxy alloc <name>)`
-		fmt.Fprintln(out, entry.Port)
+		_, _ = fmt.Fprintln(out, entry.Port)
 		return nil
 
 	case "register":
@@ -370,7 +370,7 @@ func runCLI(args []string, out io.Writer) error {
 		if err := reg.Upsert(entry); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Registered %s -> 127.0.0.1:%d\n", name, port)
+		_, _ = fmt.Fprintf(out, "Registered %s -> 127.0.0.1:%d\n", name, port)
 		return nil
 
 	case "launch", "start":
@@ -393,7 +393,7 @@ func runCLI(args []string, out io.Writer) error {
 		if err := launcher.Launch(name); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Launched %s\n", name)
+		_, _ = fmt.Fprintf(out, "Launched %s\n", name)
 		return nil
 
 	case "stop":
@@ -416,7 +416,7 @@ func runCLI(args []string, out io.Writer) error {
 		if err := launcher.Stop(name); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Stopped %s\n", name)
+		_, _ = fmt.Fprintf(out, "Stopped %s\n", name)
 		return nil
 
 	case "remove", "rm", "delete":
@@ -440,7 +440,7 @@ func runCLI(args []string, out io.Writer) error {
 		if err := reg.Remove(name); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Removed %s\n", name)
+		_, _ = fmt.Fprintf(out, "Removed %s\n", name)
 		return nil
 
 	case "list", "ls":
@@ -468,14 +468,14 @@ func runCLI(args []string, out io.Writer) error {
 		}
 
 		if len(routes) == 0 {
-			fmt.Fprintln(out, "No registered services.")
+			_, _ = fmt.Fprintln(out, "No registered services.")
 			return nil
 		}
 
-		fmt.Fprintf(out, "%-22s %-8s %-32s %s\n", "NAME", "PORT", "URL", "DESCRIPTION")
+		_, _ = fmt.Fprintf(out, "%-22s %-8s %-32s %s\n", "NAME", "PORT", "URL", "DESCRIPTION")
 		for _, r := range routes {
 			u := fmt.Sprintf("http://localhost:%d/%s", *proxyPort, r.Name)
-			fmt.Fprintf(out, "%-22s %-8d %-32s %s\n", r.Name, r.Port, u, r.Description)
+			_, _ = fmt.Fprintf(out, "%-22s %-8d %-32s %s\n", r.Name, r.Port, u, r.Description)
 		}
 		return nil
 
@@ -490,7 +490,7 @@ func runCLI(args []string, out io.Writer) error {
 }
 
 func printUsage(out io.Writer) {
-	fmt.Fprintln(out, `devproxy - Lightweight agent-compatible local reverse proxy & port allocator
+	_, _ = fmt.Fprintln(out, `devproxy - Lightweight agent-compatible local reverse proxy & port allocator
 
 USAGE:
   devproxy alloc <name> [--desc "..."] [--health "..."] [--dir "..."] [--launch "..."] [--stop "..."] [--idle-timeout N] [--no-frontend] [--json] [--port 8000] [--config PATH]

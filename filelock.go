@@ -25,10 +25,10 @@ func withFileLock(path string, fn func() error) error {
 	}
 	deadline := time.Now().Add(lockWaitTimeout)
 	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600) // #nosec G304 -- lock path is derived from the configured routes file
 		if err == nil {
 			_ = f.Close()
-			defer os.Remove(lockPath)
+			defer func() { _ = os.Remove(lockPath) }()
 			return fn()
 		}
 		if !os.IsExist(err) {
