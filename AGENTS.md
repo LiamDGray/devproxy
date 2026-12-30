@@ -27,7 +27,7 @@ agent working here, in addition to the workspace-level instructions.
 
 - Follow strict TDD: failing test first, minimal implementation, green suite, then
   refactor. A code change without a test is incomplete.
-- Go 1.23, `CGO_ENABLED=0`, standard library only. Add a dependency only if the human
+- Go 1.26, `CGO_ENABLED=0`, standard library only. Add a dependency only if the human
   explicitly approves it and a test proves it is necessary.
 - Run `gofmt`; use `go test` and `go vet`. Do not introduce a framework or a new build
   system.

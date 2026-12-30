@@ -38,7 +38,7 @@ Or install and record in one command:
 ./demo/install_tools.sh --run
 ```
 
-[`install_tools.sh`](install_tools.sh) checks for Go 1.23+, Python 3.10+, ffmpeg/ffprobe,
+[`install_tools.sh`](install_tools.sh) checks for Go 1.26+, Python 3.10+, ffmpeg/ffprobe,
 pinned Python packages (`playwright==1.60.0`, `edge-tts==7.4.3`), and Playwright Chromium.
 It installs missing system packages through the host package manager (which may request
 sudo), downloads Go from go.dev with SHA-256 verification if needed, installs Chromium
@@ -54,7 +54,7 @@ to render. Use `--no-tts` for a silent recording, or override `--voice`, `--outp
 
 ### Manual fallback
 
-Requirements: Go 1.23+, Python 3 with `playwright==1.60.0` and `edge-tts==7.4.3`,
+Requirements: Go 1.26+, Python 3 with `playwright==1.60.0` and `edge-tts==7.4.3`,
 Playwright Chromium (`playwright install chromium`), `ffmpeg`, and `ffprobe`.
 
 ```bash

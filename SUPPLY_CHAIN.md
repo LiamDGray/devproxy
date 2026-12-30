@@ -31,14 +31,14 @@ maturity, release signing, and maintainership matter too.
   The release workflow builds each asset and publishes a per-asset SHA-256 checksum.
 - **Local tooling:** pre-commit secret scans (`detect-private-key`, `detect-secrets`) run
   on commit/push. They are developer-side checks, not a substitute for CI review.
-- **Static-analysis finding:** a local `govulncheck@v1.1.4` run with Go 1.23.2 found 57 reachable standard-library vulnerabilities; upgrading the Go toolchain is tracked in issue #8.
+- **Static-analysis status:** with Go 1.26.12, `govulncheck@v1.11.0` reports no vulnerabilities. The earlier Go 1.23.2 scan found 57 reachable standard-library issues, resolved by the toolchain upgrade (issue #8).
 - **Runtime inputs/features:** proxied applications, optional `forward_auth` services, the
   Mermaid CDN (`https://cdn.jsdelivr.net/...`), and optional external tools:
   `bash` or `cmd` for launch/stop commands, `make` and Podman/krun for generated
   scaffolds, and `git` for repository metadata.
 - **Release status:** no release or tag has been published yet. The repository remains
-  public. Release signing, SBOM publication, and a `govulncheck` CI job are not yet in
-  place; these are explicit gaps.
+  public. Release signing and SBOM publication are not yet in place; these are explicit
+  gaps. `govulncheck` now runs in CI.
 - **Demo tooling (not runtime):** `demo/install_tools.sh` installs pinned Python demo
   packages and Playwright Chromium under `.tools/`, downloads Go with SHA-256
   verification when needed, and uses the host package manager for missing ffmpeg/Python.
