@@ -8,7 +8,7 @@ description: Use DevProxy to allocate a local port and expose a service at http:
 DevProxy is a local-only convenience layer: a path-prefix reverse proxy, best-effort
 port allocator (18000-18999), optional service launcher/idle reaper, and dashboard.
 It is not a production proxy, a TLS terminator, or a replacement for systemd/Caddy.
-See the repository README for the native Unix alternative.
+See [docs/NATIVE.md](../../docs/NATIVE.md) for platform-native alternatives.
 
 ## Check availability
 
@@ -88,4 +88,4 @@ Makefile scaffold; it requires Podman (and krun for the default runtime).
 - Prefer the CLI/API over editing `routes.json` by hand; concurrent writers are
   file-locked.
 - `alloc` is best-effort, not an OS reservation. For a stable Linux setup, prefer
-  systemd socket activation plus Caddy/nginx; see the README native alternative.
+  systemd socket activation plus Caddy/nginx; see [docs/NATIVE.md](../../docs/NATIVE.md).

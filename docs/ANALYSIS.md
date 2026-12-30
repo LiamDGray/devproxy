@@ -131,11 +131,11 @@ Linux.
 
 ## Code
 
-- [`benchmark_test.go`](benchmark_test.go)
-- [`fuzz_test.go`](fuzz_test.go)
-- [`main_pprof_test.go`](main_pprof_test.go)
-- [`soak_test.go`](soak_test.go)
-- [`scripts/analyze.sh`](scripts/analyze.sh)
-- [`scripts/loadtest.sh`](scripts/loadtest.sh)
-- [`scripts/loadtest/main.go`](scripts/loadtest/main.go)
-- [`scripts/soak.sh`](scripts/soak.sh)
+- [`benchmark_test.go`](../benchmark_test.go)
+- [`fuzz_test.go`](../fuzz_test.go)
+- [`main_pprof_test.go`](../main_pprof_test.go)
+- [`soak_test.go`](../soak_test.go)
+- [`scripts/analyze.sh`](../scripts/analyze.sh)
+- [`scripts/loadtest.sh`](../scripts/loadtest.sh)
+- [`scripts/loadtest/main.go`](../scripts/loadtest/main.go)
+- [`scripts/soak.sh`](../scripts/soak.sh)

@@ -107,7 +107,7 @@ not be verified.
   reader. Delete claims that cannot be backed by a command or test.
 - Add a short **Status and limits** section: what is tested, what is not, known
   constraints, and whether the tool is intended for local development only.
-- Add `OPEN_SOURCE_STATUS.md` containing:
+- Add `docs/OPEN_SOURCE_STATUS.md` containing:
 
   - what the tool does;
   - exactly what was tested and the commands used;
@@ -140,7 +140,7 @@ Stop there. Do not open-source it. The human decides.
 - `go build ./...` succeeds and the README install instructions match the module path.
 - Tests do not write to the real user home, config, or cache.
 - No new features, no new dependencies, and no broad refactors.
-- README claims are reproducible; `OPEN_SOURCE_STATUS.md` exists and is honest.
+- README claims are reproducible; `docs/OPEN_SOURCE_STATUS.md` exists and is honest.
 - The repository remains private and no release or tag was published.
 - The final report names unresolved risks and what a human must review.
 

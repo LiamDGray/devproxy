@@ -6,7 +6,7 @@
 
 DevProxy reduces local port-collision problems (`EADDRINUSE`) when developing multiple projects, spinning up microservices, or running AI coding agents in parallel.
 
-DevProxy is a **cross-platform convenience layer** for local development, not a replacement for systemd, Caddy, or nginx. On Linux, see the [native Unix alternative](#native-unix-alternative-when-you-already-use-systemd).
+DevProxy is a **cross-platform convenience layer** for local development, not a replacement for each platform's service manager or a mature reverse proxy. See [docs/NATIVE.md](docs/NATIVE.md) for platform-native recipes (Linux, macOS/BSDs, Windows).
 
 ```mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
 
 ## Why DevProxy?
 
-DevProxy is a cross-platform convenience layer, not a replacement for systemd, Caddy, or nginx. If you already manage services with systemd or run Caddy/nginx, the [native Unix alternative](#native-unix-alternative-when-you-already-use-systemd) is usually the better fit.
+DevProxy is a cross-platform convenience layer, not a replacement for each platform's service manager or a mature reverse proxy. If you already manage services with native tools, [docs/NATIVE.md](docs/NATIVE.md) collects platform-specific recipes.
 
 * **Port Range Coordination (`18000–18999`)**: Allocates ports from a fixed range by scanning the registry and probing for a free port. Allocation is best-effort, not an OS reservation.
 * **Top-Level Folder Routing**: Access any registered app directly via `http://localhost:8000/<app-name>/`. Proxied apps appear under top-level folders with automatic path forwarding and redirect rewriting, eliminating fragile subdomain and DNS setup.
@@ -35,7 +35,7 @@ DevProxy is a cross-platform convenience layer, not a replacement for systemd, C
 
 ## Comparison with comparable tools
 
-DevProxy is not a general-purpose production reverse proxy. It combines local path-prefix routing, a best-effort port allocator, and on-demand service launch. This is a quick orientation; the full feature matrix (including size, dependency counts, supply-chain risk, forward auth, load balancing, TCP/UDP, health checks, plugins, and sources) is in [COMPARISON.md](./COMPARISON.md), with the assessment in [SUPPLY_CHAIN.md](./SUPPLY_CHAIN.md). Last checked **2026-12-30**; `Yes` means documented built-in/core behavior, and `No` means no built-in behavior was found in the checked docs.
+DevProxy is not a general-purpose production reverse proxy. It combines local path-prefix routing, a best-effort port allocator, and on-demand service launch. This is a quick orientation; the full feature matrix (including size, dependency counts, supply-chain risk, forward auth, load balancing, TCP/UDP, health checks, plugins, and sources) is in [docs/COMPARISON.md](docs/COMPARISON.md), with the assessment in [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md). Last checked **2026-12-30**; `Yes` means documented built-in/core behavior, and `No` means no built-in behavior was found in the checked docs.
 
 | | DevProxy | Portless | Caddy | Traefik Proxy | Nginx (OSS) | Nginx Proxy Manager | Zoraxy |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ Go/Python/ffmpeg/Playwright/edge-tts tooling into `.tools/` and records again.
 
 ## Quality checks
 
-[ANALYSIS.md](ANALYSIS.md) records the current static, dynamic, coverage, fuzz, and
+[docs/ANALYSIS.md](docs/ANALYSIS.md) records the current static, dynamic, coverage, fuzz, and
 benchmark results. Run the repeatable checks with `./scripts/analyze.sh` (add `--bench`,
 `--fuzz`, or `--race` for the heavier passes). `./scripts/soak.sh` runs the opt-in
 launch/stop, idle-reaper, and registry-contention soak tests; add `--race` for the race
@@ -151,7 +151,7 @@ DevProxy binds to `127.0.0.1` by default and is intended for local development. 
 * For local-only development on your laptop/workstation.
 * Apps appear directly under `http://localhost:8000/<app-name>/`.
 
-If you already manage services with systemd user units and Caddy/nginx, use the [native Unix alternative](#native-unix-alternative-when-you-already-use-systemd) instead; DevProxy's advantage is the cross-platform, no-unit-file workflow.
+If you already manage services with a platform-native service manager and a reverse proxy, use [docs/NATIVE.md](docs/NATIVE.md) instead; DevProxy's advantage is the cross-platform, no-unit-file workflow.
 
 ### When to use Tailscale Serve (No Caddy Required)
 Because apps are served under top-level folders on a single host/port, you can expose DevProxy across your entire Tailnet with automatic HTTPS using `tailscale serve` alone:
@@ -222,94 +222,20 @@ localhost {
 
 ---
 
-## Native Unix alternative (when you already use systemd)
+## Platform-native alternatives
 
-This section is for replacing DevProxy's routing and launcher with native Linux tools; it is
-different from [When to front with Caddy](#when-to-front-with-caddy), which keeps DevProxy
-for routing/lifecycle and uses Caddy only for TLS. This recipe targets Linux with a user
-systemd session and is not exercised by DevProxy's CI.
+DevProxy is a cross-platform convenience layer, not a replacement for each platform's
+service manager or a mature reverse proxy. If you would rather use the native building
+blocks, [docs/NATIVE.md](docs/NATIVE.md) has recipes for:
 
-Let systemd own the listening socket and Caddy or nginx route `/app/*` to it. For an app
-that only listens on a normal TCP port (for example `127.0.0.1:3000`), bridge the socket
-with `systemd-socket-proxyd` and let the backend stop when idle.
+* **Linux:** systemd user socket activation, `systemd-socket-proxyd`, and Caddy/nginx.
+* **macOS:** `launchd` plus Caddy/nginx.
+* **BSDs:** `rc.d`/`service`/`rcctl` plus Caddy/nginx (and OpenBSD's `relayd`/`httpd`).
+* **Windows:** Service Control Manager/Task Scheduler plus IIS/ARR or Caddy/nginx.
 
-1. Create `~/.config/systemd/user/app.socket`:
-
-   ```ini
-   [Socket]
-   ListenStream=127.0.0.1:18000
-
-   [Install]
-   WantedBy=sockets.target
-   ```
-
-2. Create the socket proxy service `~/.config/systemd/user/app.service`:
-
-   ```ini
-   [Unit]
-   Description=My app socket proxy
-   Requires=app-backend.service
-   After=app-backend.service
-
-   [Service]
-   Type=notify
-   ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min 127.0.0.1:3000
-   ```
-
-   Create the backend service `~/.config/systemd/user/app-backend.service` with
-   `StopWhenUnneeded=yes` so it exits when the proxy is idle:
-
-   ```ini
-   [Unit]
-   Description=My app
-   StopWhenUnneeded=yes
-
-   [Service]
-   ExecStart=%h/bin/myapp
-   ```
-
-   If the app supports socket activation (`LISTEN_FDS`), have its service receive the
-   socket directly and omit `systemd-socket-proxyd`.
-
-3. Route `/app/*` with Caddy or nginx. A `Caddyfile` for plain local HTTP:
-
-   ```caddyfile
-   http://localhost:8000 {
-       handle_path /app/* {
-           reverse_proxy 127.0.0.1:18000
-       }
-   }
-   ```
-
-   nginx equivalent, inside a `server {}` block:
-
-   ```nginx
-   location /app/ {
-       proxy_pass http://127.0.0.1:18000/;
-   }
-   ```
-
-4. Enable the socket and inspect the services:
-
-   ```bash
-   systemctl --user daemon-reload
-   systemctl --user enable --now app.socket
-   systemctl --user status app.socket app.service app-backend.service
-   journalctl --user -f -u app.service -u app-backend.service
-   ```
-
-   The first connection activates the app. After the proxy's idle timeout it exits, and
-   `StopWhenUnneeded=yes` lets the backend stop. The socket stays active, so the next
-   connection starts it again.
-
-5. Preview documentation without DevProxy:
-
-   ```bash
-   pandoc README.md -s -o index.html   # or: mdcat README.md
-   ```
-
-   Serve the generated HTML with Caddy's `file_server` if you want a browser preview.
-   Mermaid diagrams still need a renderer (`mmdc`) or a network CDN.
+The platform note is explicit about the gaps: macOS has launchd socket activation but no
+stock idle-exit timer, Windows has neither a stock socket-activation primitive nor an
+idle-exit equivalent, and BSD service managers differ.
 
 ---
 

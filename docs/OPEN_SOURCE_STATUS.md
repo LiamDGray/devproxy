@@ -116,9 +116,9 @@ All seven previously deferred issues were fixed and closed:
 
 Also added:
 
-- **Demo:** [demo/devproxy-demo.mp4](demo/devproxy-demo.mp4) (66.2s, 1280x720 H.264/AAC),
+- **Demo:** [demo/devproxy-demo.mp4](../demo/devproxy-demo.mp4) (66.2s, 1280x720 H.264/AAC),
   poster frame, sample Go app, headless README/Mermaid route, and
-  [demo/record_demo.py](demo/record_demo.py). Narration uses the `en-US-AndrewNeural`
+  [demo/record_demo.py](../demo/record_demo.py). Narration uses the `en-US-AndrewNeural`
   male voice. Browser actions were verified by extracting frames from the recording.
 - **Comparison metrics:** install-artifact sizes and direct/transitive dependency counts
   for DevProxy and all comparables, including a final DevProxy measurement of
@@ -174,8 +174,8 @@ review history.
 - `forward_auth` is configured only by editing `routes.json`, has no CLI flag, and
   protects proxied app routes only.
 - DevProxy is a cross-platform convenience layer, not a replacement for systemd, Caddy,
-  or nginx; the README documents the native Linux recipe and marks the dashboard/README
-  preview as optional.
+  or nginx; [NATIVE.md](NATIVE.md) documents platform-native recipes for Linux,
+  macOS/BSDs, and Windows and marks the dashboard/README preview as optional.
 - CI runs runtime tests on Linux, macOS, and Windows; Windows launcher runtime is explicitly unsupported. Launcher/scaffold runtime is not otherwise covered.
 - No release, tag, or deployment was published.
 

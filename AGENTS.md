@@ -72,7 +72,7 @@ agent working here, in addition to the workspace-level instructions.
 
 - Every README claim must be reproducible by a command in the repository or removed.
 - Keep a status/limits section current. Unknown or unverified behavior stays unknown.
-- `OPEN_SOURCE_PROMPT.md` is the bounded open-source sprint prompt. `OPEN_SOURCE_STATUS.md`
-  is the human-readable report for that sprint.
+- `docs/OPEN_SOURCE_PROMPT.md` is the bounded open-source sprint prompt.
+  `docs/OPEN_SOURCE_STATUS.md` is the human-readable report for that sprint.
 - Do not add badges, performance numbers, or “production-ready” language that the
   repository cannot reproduce.
