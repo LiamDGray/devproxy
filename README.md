@@ -63,8 +63,10 @@ Go/Python/ffmpeg/Playwright/edge-tts tooling into `.tools/` and records again.
 benchmark results. Run the repeatable checks with `./scripts/analyze.sh` (add `--bench`,
 `--fuzz`, or `--race` for the heavier passes). `./scripts/soak.sh` runs the opt-in
 launch/stop, idle-reaper, and registry-contention soak tests; add `--race` for the race
-detector. `./scripts/install_analysis_tools.sh` installs the pinned analyzers into
-`.tools/bin`. The analysis is a development signal, not a security audit.
+detector. `./scripts/loadtest.sh` starts a real proxy and demo app, runs a concurrent
+load test, and writes CPU/heap/trace profiles under `.tools/loadtest-profiles`.
+`./scripts/install_analysis_tools.sh` installs the pinned analyzers into `.tools/bin`.
+The analysis is a development signal, not a security audit.
 
 ## Quickstart
 
@@ -256,6 +258,7 @@ Run the HTTP reverse proxy and dashboard.
 * `--config string`: Custom path to `routes.json` (default: `~/.config/devproxy/routes.json`, or `$XDG_CONFIG_HOME/devproxy/routes.json` when `XDG_CONFIG_HOME` is set to an absolute path).
 * `--auth-token string`: Bearer token for the dashboard and `/api/*` (or set `DEVPROXY_AUTH_TOKEN`). Required when binding non-loopback.
 * `--allowed-host string`: Additional `Host` name to allow (repeatable). Use for Tailscale/MagicDNS hostnames; loopback and `*.localhost` are always allowed.
+* `--pprof-addr string`: Optional loopback-only address for `net/http/pprof` (for example `127.0.0.1:6060`). It is off by default and exposes profiling endpoints; do not bind it to a non-loopback address.
 
 ### `devproxy alloc <name>`
 Allocate or retrieve a port in the `18000-18999` range (idempotent). Allocation is best-effort: it scans the registry and probes with a short-lived listener; it does not reserve the port with the OS.
@@ -321,6 +324,7 @@ DevProxy is intended for **local development only**. It is not a hardened or aud
 - **Tested in CI on Linux, macOS, and Windows.** Linux runs `gofmt`, `go vet`, the test suite, and the race detector; macOS and Windows run the test suite; the release matrix is cross-compiled for Linux/macOS amd64+arm64 and Windows amd64. Windows launcher shell tests are skipped because Windows launcher runtime support is incomplete (see issue #13). The release workflow builds binaries and SHA-256 checksums on `v*` tags, but no release has been published yet.
 - **Windows launcher limits.** `launch`, `stop`, and `init` still assume shell/container tools (`bash`/`cmd`, `make`, Podman), and Windows does not support process-group control.
 - **Not tested:** live Podman/krun containers, Tailscale Serve, Caddy, systemd units, ufw rules, real forward-auth providers, or browser rendering outside the recorded Linux demo.
+- **Optional pprof is loopback-only.** `--pprof-addr` exposes `net/http/pprof` only when explicitly set, and non-loopback addresses are rejected. It is a local debugging feature, not a network service.
 - **Port allocation is best-effort.** A free port is probed and released, not reserved by the OS; concurrent registry writes are serialized by a lock file, but another process can still bind the port after it is allocated.
 - **Optional dependencies:** `bash`/`cmd` and `git` for some features, `make` for generated scaffolds, Podman/krun for `init`, and network access for Mermaid diagrams loaded from jsDelivr. Tests use `bash` and `git` where applicable and skip those cases if the tools are absent.
 - **No release or tag has been published.** The repository is public, but `go install ...@latest` and release downloads require a published release.

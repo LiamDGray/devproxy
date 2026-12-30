@@ -25,7 +25,7 @@ versions into `.tools/bin` with `./scripts/install_analysis_tools.sh`.
 | `gofmt` on tracked Go files | clean |
 | `go vet ./...` | PASS |
 | `go test ./...` | PASS (16.8s) |
-| coverage (`go test -coverprofile`) | **79.1%** root package; **78.1%** total across packages (`demo/app` has no tests) |
+| coverage (`go test -coverprofile`) | **78.8%** root package; **74.7%** total across packages (`demo/app` has no tests; `scripts/loadtest` is 16.2%) |
 | `go test -shuffle=on -count=1 ./...` | PASS |
 | `go test -race ./...` | PASS (~18.9s) with `CC=cc`; the default `gcc` wrapper in this environment lacked `stddef.h` |
 | Fuzz `FuzzSanitizeName` (5s) | PASS; ~78,008 execs |
@@ -92,12 +92,39 @@ writers. Recorded run on Go 1.26.12/linux (2s registry duration):
 
 The default suite skips these tests unless `DEVPROXY_SOAK=1` is set.
 
+
+## Load test and profiles
+
+Run the real-process load test with:
+
+```bash
+./scripts/loadtest.sh
+LOADTEST_DURATION=30s LOADTEST_CONCURRENCY=40 ./scripts/loadtest.sh
+```
+
+The script builds `devproxy` and the demo app, starts a real `devproxy serve` with an
+opt-in loopback `--pprof-addr`, and runs `scripts/loadtest` (standard-library Go) against
+the proxied demo route. It writes CPU, heap, and trace profiles plus the load summary to
+`.tools/loadtest-profiles/`.
+
+Recorded run on Go 1.26.12/linux (10s, concurrency 10):
+
+- 64,121 requests, 0 failures, 0 bad statuses, **6,410 req/s**
+- p50 1.425ms, p90 2.465ms, p95 2.843ms, p99 3.642ms, max 7.388ms
+- CPU profile: dominated by system calls and runtime scheduling; no single DevProxy
+  function was in the top 15
+- heap in-use: 3.59 MB
+- artifacts: `.tools/loadtest-profiles/{cpu.pprof,heap.pprof,trace.out,load.txt,cpu-top.txt,heap-top.txt}`
+
+The in-process benchmark still points to the per-request backend health probe as the
+main DevProxy-specific latency cost (0.68ms full path vs 0.40ms proxy-only). The load
+test found no failures or correctness regression; further health-check caching remains
+an optimization opportunity, not a correctness blocker.
+
 ## Additional analyses worth running later
 
 Tracked as repository issues:
 
-- **#10:** load-test a real `devproxy serve` process with an external HTTP load generator
-  and collect `pprof` CPU/memory/trace profiles.
 - **#12:** publish an SBOM and sign release artifacts.
 - **#13:** Windows launcher runtime support and coverage.
 
@@ -111,6 +138,9 @@ run on Linux.
 
 - [`benchmark_test.go`](benchmark_test.go)
 - [`fuzz_test.go`](fuzz_test.go)
+- [`main_pprof_test.go`](main_pprof_test.go)
 - [`soak_test.go`](soak_test.go)
 - [`scripts/analyze.sh`](scripts/analyze.sh)
+- [`scripts/loadtest.sh`](scripts/loadtest.sh)
+- [`scripts/loadtest/main.go`](scripts/loadtest/main.go)
 - [`scripts/soak.sh`](scripts/soak.sh)

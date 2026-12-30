@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	_ "net/http/pprof" // #nosec G108 -- pprof is only started when --pprof-addr is explicitly set on a loopback address
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,6 +16,19 @@ import (
 	"strings"
 	"time"
 )
+
+func startPprofServer(addr string) (net.Listener, error) {
+	if !isLoopbackBind(addr) {
+		return nil, fmt.Errorf("pprof address %q must be a loopback address", addr)
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	server := newHTTPServer(addr, nil)
+	go func() { _ = server.Serve(ln) }()
+	return ln, nil
+}
 
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
@@ -147,6 +162,7 @@ func runCLI(args []string, out io.Writer) error {
 		bind := fs.String("bind", "127.0.0.1", "Host address to bind")
 		config := fs.String("config", "", "Path to routes.json")
 		authToken := fs.String("auth-token", "", "Bearer token for the dashboard and /api/* (required when binding non-loopback)")
+		pprofAddr := fs.String("pprof-addr", "", "Optional loopback address for pprof, for example 127.0.0.1:6060")
 		var allowedHosts stringListFlag
 		fs.Var(&allowedHosts, "allowed-host", "Additional Host header name to allow (repeatable)")
 		if err := fs.Parse(reorderArgs(fs, cmdArgs)); err != nil {
@@ -159,6 +175,13 @@ func runCLI(args []string, out io.Writer) error {
 		}
 		if !isLoopbackBind(*bind) && token == "" {
 			return fmt.Errorf("refusing to bind %q without authentication: set --auth-token or DEVPROXY_AUTH_TOKEN", *bind)
+		}
+		if *pprofAddr != "" {
+			pprofListener, err := startPprofServer(*pprofAddr)
+			if err != nil {
+				return fmt.Errorf("start pprof server: %w", err)
+			}
+			defer func() { _ = pprofListener.Close() }()
 		}
 
 		reg, err := NewRegistry(*config)
@@ -519,10 +542,11 @@ USAGE:
   devproxy list [--json] [--port 8000] [--config PATH] (alias: ls)
       List all registered routes and their ports.
 
-  devproxy serve [--port 8000] [--bind 127.0.0.1] [--config PATH] [--auth-token TOKEN] [--allowed-host HOST]
+  devproxy serve [--port 8000] [--bind 127.0.0.1] [--config PATH] [--auth-token TOKEN] [--allowed-host HOST] [--pprof-addr 127.0.0.1:6060]
       Run the devproxy reverse proxy and dashboard daemon.
       Non-loopback binds require --auth-token or DEVPROXY_AUTH_TOKEN.
-      --allowed-host may be repeated for Tailscale/MagicDNS or other hostnames.`)
+      --allowed-host may be repeated for Tailscale/MagicDNS or other hostnames.
+      --pprof-addr is optional, loopback-only, and exposes net/http/pprof for local profiling.`)
 }
 
 func main() {
