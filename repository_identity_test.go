@@ -8,29 +8,44 @@ import (
 	"testing"
 )
 
-func TestREADMEDocumentsNativeUnixAlternative(t *testing.T) {
+func TestDocsDocumentNativePlatformAlternatives(t *testing.T) {
 	readme, err := os.ReadFile(filepath.Join(".", "README.md"))
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
 	}
-	text := string(readme)
+	readmeText := string(readme)
+	if strings.Contains(strings.ToLower(readmeText), "native unix") {
+		t.Error("README.md should not describe Linux-only tooling as a native Unix alternative")
+	}
+	if strings.Count(readmeText, "docs/NATIVE.md") < 2 {
+		t.Error("README.md should link docs/NATIVE.md from more than one section")
+	}
+
+	native, err := os.ReadFile(filepath.Join(".", "docs", "NATIVE.md"))
+	if err != nil {
+		t.Fatalf("read docs/NATIVE.md: %v", err)
+	}
+	nativeText := string(native)
 	for _, want := range []string{
-		"## Native Unix alternative (when you already use systemd)",
+		"## Linux",
+		"## macOS",
+		"## BSDs",
+		"## Windows",
 		"systemd-socket-proxyd --exit-idle-time",
 		"StopWhenUnneeded=yes",
 		"systemctl --user",
 		"journalctl --user",
+		"launchd",
+		"launchctl bootstrap",
+		"rcctl",
+		"IIS",
+		"New-Service",
 		"pandoc",
 		"mdcat",
-		"cross-platform convenience layer",
 	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("README.md does not document %q", want)
+		if !strings.Contains(nativeText, want) {
+			t.Errorf("docs/NATIVE.md does not document %q", want)
 		}
-	}
-	anchor := "](#native-unix-alternative-when-you-already-use-systemd)"
-	if strings.Count(text, anchor) < 2 {
-		t.Errorf("README.md should link the native alternative from more than one section; found %d links", strings.Count(text, anchor))
 	}
 }
 

@@ -25,7 +25,7 @@ linked source before relying on a cell.
 | Config / management source | CLI + `/api/*` + `routes.json`; reloads when the file changes | CLI, SDK, `portless.json`, MCP server | Caddyfile, JSON, admin API | Static config + dynamic providers (file, Docker, Kubernetes, etc.) | Config files + reload signals | Web UI | Web UI, config folder/database, CLI flags |
 | Built-in web dashboard | Yes | No built-in dashboard (community companion tools exist) | No built-in GUI; admin API | Yes (API + dashboard, enabled via config) | No OSS GUI (NGINX Plus has one) | Yes | Yes |
 | Management API | Yes — local `/api/*`; Host/Origin/Content-Type checks; optional bearer token, required for non-loopback bind | CLI/SDK/MCP server; no documented web UI API | Yes — REST admin API, default `localhost:2019` | Yes — API/dashboard endpoints | No runtime API in OSS | Web UI; no documented public REST API | Web UI; plugin and external-permission support |
-| Agent integration | [Repo-local skill](skills/devproxy/SKILL.md) + scriptable CLI and JSON output; no MCP server or SDK | Skill, MCP server, and SDK | None specific | None specific in Traefik Proxy (MCP Gateway is a separate product) | None specific | None specific | None specific |
+| Agent integration | [Repo-local skill](../skills/devproxy/SKILL.md) + scriptable CLI and JSON output; no MCP server or SDK | Skill, MCP server, and SDK | None specific | None specific in Traefik Proxy (MCP Gateway is a separate product) | None specific | None specific | None specific |
 | Request-triggered app launch | Yes — launches `launch_cmd` when a route is unhealthy; splash or 503/Retry-After | No — starts the wrapped dev command; proxy starts on demand | No | No | No | No | No |
 | Idle app stop | Yes — optional idle timeout with `stop_cmd`; reaper checks every 30s | No app idle stop; the proxy has an `--idle-exit` option | No | No | No | No | No |
 | Project/container scaffolding | Yes — `devproxy init` generates Podman/krun Makefiles for 9 language profiles | No | No | No | No | No | No |
@@ -59,7 +59,7 @@ assessment, and review the numbers again after any comparable releases a major v
 
 - **Use DevProxy** if you want a small local proxy with path-prefix routing, a fixed-range
   port allocator, request-triggered launch, optional idle stop, and README preview. Accept
-  the current limits: no TLS, no mandatory admin authentication on loopback (a token is required for non-loopback binds), and Windows launcher runtime is explicitly unsupported (use WSL or a native supervisor). CI runs tests on Linux, macOS, and Windows. For a native Linux setup, use systemd socket activation plus Caddy/nginx; the README documents that recipe.
+  the current limits: no TLS, no mandatory admin authentication on loopback (a token is required for non-loopback binds), and Windows launcher runtime is explicitly unsupported (use WSL or a native supervisor). CI runs tests on Linux, macOS, and Windows. For platform-native setups, see [NATIVE.md](NATIVE.md): systemd on Linux, launchd on macOS, rc.d/rcctl on BSDs, and Windows services/IIS.
 - **Use Portless** if you want stable `*.localhost` hostnames, automatic per-server port
   assignment, and built-in agent tooling (skill, MCP server, SDK). It requires Node.js 24+.
 - **Use Caddy or Traefik** if you need production-grade TLS, load balancing, health checks,
@@ -73,8 +73,8 @@ assessment, and review the numbers again after any comparable releases a major v
 
 ## Sources checked
 
-- **DevProxy:** this repository's [README.md](README.md), [main.go](main.go),
-  [server.go](server.go), [registry.go](registry.go), and [launcher.go](launcher.go).
+- **DevProxy:** this repository's [README.md](../README.md), [main.go](../main.go),
+  [server.go](../server.go), [registry.go](../registry.go), and [launcher.go](../launcher.go).
 - **Portless:** [repository README](https://github.com/vercel-labs/portless) and
   [documentation](https://portless.sh).
 - **Caddy:** [documentation](https://caddyserver.com/docs/),
