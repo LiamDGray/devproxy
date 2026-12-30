@@ -2,7 +2,8 @@
 
 DevProxy is deliberately narrow: it combines a **local path-prefix reverse proxy**, a
 **best-effort port allocator**, and an **on-demand service launcher** with README preview.
-It is not a production ingress gateway.
+It is not a production ingress gateway, and it is a cross-platform convenience layer
+rather than a replacement for systemd, Caddy, or nginx.
 
 This is a feature orientation, not a benchmark. All cells were checked against the linked
 official documentation on **2026-12-30**. `Yes` means the behavior is documented as a
@@ -58,7 +59,7 @@ assessment, and review the numbers again after any comparable releases a major v
 
 - **Use DevProxy** if you want a small local proxy with path-prefix routing, a fixed-range
   port allocator, request-triggered launch, optional idle stop, and README preview. Accept
-  the current limits: no TLS, no mandatory admin authentication on loopback (a token is required for non-loopback binds), and Windows launcher runtime is explicitly unsupported (use WSL or a native supervisor). CI runs tests on Linux, macOS, and Windows.
+  the current limits: no TLS, no mandatory admin authentication on loopback (a token is required for non-loopback binds), and Windows launcher runtime is explicitly unsupported (use WSL or a native supervisor). CI runs tests on Linux, macOS, and Windows. For a native Linux setup, use systemd socket activation plus Caddy/nginx; the README documents that recipe.
 - **Use Portless** if you want stable `*.localhost` hostnames, automatic per-server port
   assignment, and built-in agent tooling (skill, MCP server, SDK). It requires Node.js 24+.
 - **Use Caddy or Traefik** if you need production-grade TLS, load balancing, health checks,
