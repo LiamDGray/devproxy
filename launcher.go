@@ -1,84 +1,165 @@
 package main
 
 import (
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
+type managedProcess struct {
+	cmd      *exec.Cmd
+	done     chan struct{}
+	pid      int
+	pgid     int
+	identity string
+}
+
+type pidRecord struct {
+	pid      int
+	pgid     int
+	identity string
+}
+
 type Launcher struct {
 	reg       *Registry
 	mu        sync.Mutex
-	processes map[string]*exec.Cmd
+	processes map[string]*managedProcess
 	lastSeen  map[string]time.Time
+	activity  map[string]uint64
+	stopping  map[string]uint64
 	now       func() time.Time
 	logDir    string
 	pidsDir   string
+	initErr   error
 }
 
 func NewLauncher(reg *Registry) *Launcher {
+	l := &Launcher{
+		reg:       reg,
+		processes: make(map[string]*managedProcess),
+		lastSeen:  make(map[string]time.Time),
+		activity:  make(map[string]uint64),
+		stopping:  make(map[string]uint64),
+		now:       time.Now,
+	}
 	baseDir, err := configDir()
 	if err != nil {
-		baseDir = filepath.Join(".config", "devproxy")
+		l.initErr = fmt.Errorf("determine config directory: %w", err)
+		return l
 	}
-	logDir := filepath.Join(baseDir, "logs")
-	_ = os.MkdirAll(logDir, 0750)
-
-	pidsDir := filepath.Join(baseDir, "pids")
-	_ = os.MkdirAll(pidsDir, 0750)
-
-	return &Launcher{
-		reg:       reg,
-		processes: make(map[string]*exec.Cmd),
-		lastSeen:  make(map[string]time.Time),
-		now:       time.Now,
-		logDir:    logDir,
-		pidsDir:   pidsDir,
+	l.logDir = filepath.Join(baseDir, "logs")
+	l.pidsDir = filepath.Join(baseDir, "pids")
+	if err := os.MkdirAll(l.logDir, 0750); err != nil {
+		l.initErr = fmt.Errorf("create log directory: %w", err)
+		return l
 	}
+	if err := os.MkdirAll(l.pidsDir, 0750); err != nil {
+		l.initErr = fmt.Errorf("create pid directory: %w", err)
+		return l
+	}
+	return l
+}
+
+func (l *Launcher) pidPath(name string) string {
+	return filepath.Join(l.pidsDir, name+".pid")
 }
 
 func (l *Launcher) Touch(rawName string) {
 	name := sanitizeName(rawName)
 	l.mu.Lock()
 	l.lastSeen[name] = l.now()
+	l.activity[name]++
+	delete(l.stopping, name)
 	l.mu.Unlock()
+}
+
+type reapCandidate struct {
+	entry  RouteEntry
+	seen   bool
+	last   time.Time
+	active uint64
 }
 
 func (l *Launcher) ReapIdle(healthFn func(port int, path string) bool, stopFn func(name string) error) []string {
 	entries := l.reg.List()
 	now := l.now()
-	var toStop []string
 
+	var candidates []reapCandidate
 	l.mu.Lock()
 	for _, entry := range entries {
 		if entry.IdleTimeoutSec <= 0 || entry.StopCmd == "" {
 			continue
 		}
 		last, seen := l.lastSeen[entry.Name]
-		if !seen {
-			if healthFn(entry.Port, entry.HealthPath) {
-				l.lastSeen[entry.Name] = now
-			}
-			continue
-		}
-		if now.Sub(last) >= time.Duration(entry.IdleTimeoutSec)*time.Second {
-			if healthFn(entry.Port, entry.HealthPath) {
-				toStop = append(toStop, entry.Name)
-			}
-			delete(l.lastSeen, entry.Name)
+		active := l.activity[entry.Name]
+		if !seen || now.Sub(last) >= time.Duration(entry.IdleTimeoutSec)*time.Second {
+			candidates = append(candidates, reapCandidate{entry: entry, seen: seen, last: last, active: active})
 		}
 	}
 	l.mu.Unlock()
 
+	var toSeed []string
+	var toStop []reapCandidate
+	for _, candidate := range candidates {
+		if !healthFn(candidate.entry.Port, candidate.entry.HealthPath) {
+			continue
+		}
+		if candidate.seen {
+			toStop = append(toStop, candidate)
+		} else {
+			toSeed = append(toSeed, candidate.entry.Name)
+		}
+	}
+
+	if len(toSeed) > 0 {
+		l.mu.Lock()
+		for _, name := range toSeed {
+			if _, seen := l.lastSeen[name]; !seen {
+				l.lastSeen[name] = now
+			}
+		}
+		l.mu.Unlock()
+	}
+
 	var reaped []string
-	for _, name := range toStop {
+	for _, candidate := range toStop {
+		name := candidate.entry.Name
+		l.mu.Lock()
+		last, seen := l.lastSeen[name]
+		if !seen || l.activity[name] != candidate.active || !last.Equal(candidate.last) {
+			l.mu.Unlock()
+			continue
+		}
+		delete(l.lastSeen, name)
+		l.stopping[name] = candidate.active
+		l.mu.Unlock()
+
+		// Revalidate immediately before invoking stopFn so a Touch arriving
+		// during an earlier stop (or during health checks) cancels this stop.
+		l.mu.Lock()
+		stoppingGen, stopping := l.stopping[name]
+		if !stopping || stoppingGen != candidate.active || l.activity[name] != candidate.active {
+			l.mu.Unlock()
+			continue
+		}
+		l.mu.Unlock()
+
 		if err := stopFn(name); err == nil {
 			reaped = append(reaped, name)
 		}
+		l.mu.Lock()
+		if l.stopping[name] == candidate.active {
+			delete(l.stopping, name)
+		}
+		l.mu.Unlock()
 	}
 	return reaped
 }
@@ -99,6 +180,9 @@ func (l *Launcher) StartIdleReaper(interval time.Duration, stopCh <-chan struct{
 }
 
 func (l *Launcher) Launch(rawName string) error {
+	if l.initErr != nil {
+		return l.initErr
+	}
 	name := sanitizeName(rawName)
 	entry, found := l.reg.Get(name)
 	if !found {
@@ -107,8 +191,6 @@ func (l *Launcher) Launch(rawName string) error {
 	if entry.LaunchCmd == "" {
 		return fmt.Errorf("no launch_cmd configured for service %s", name)
 	}
-
-	// If already healthy, nothing to do
 	if checkServiceHealth(entry.Port, entry.HealthPath) {
 		return nil
 	}
@@ -116,10 +198,11 @@ func (l *Launcher) Launch(rawName string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	// Check if already spawned
-	if cmd, exists := l.processes[name]; exists && cmd.Process != nil {
-		// Check if process is still alive
-		if err := signalProcess(cmd.Process.Pid, syscall.Signal(0)); err == nil {
+	if proc, exists := l.processes[name]; exists {
+		select {
+		case <-proc.done:
+			delete(l.processes, name)
+		default:
 			return nil
 		}
 	}
@@ -130,7 +213,7 @@ func (l *Launcher) Launch(rawName string) error {
 		return fmt.Errorf("failed to open log file %s: %w", logFile, err)
 	}
 
-	cmd := exec.Command("bash", "-c", entry.LaunchCmd)
+	cmd := shellCommand(entry.LaunchCmd)
 	if entry.LaunchDir != "" {
 		cmd.Dir = entry.LaunchDir
 	}
@@ -143,110 +226,220 @@ func (l *Launcher) Launch(rawName string) error {
 		return fmt.Errorf("failed to start %s: %w", name, err)
 	}
 
-	l.processes[name] = cmd
-	l.lastSeen[name] = l.now()
-
-	pgid, pgidErr := getProcessGroupID(cmd.Process.Pid)
-	if pgidErr == nil {
-		pidFile := filepath.Join(l.pidsDir, fmt.Sprintf("%s.pid", name))
-		_ = os.WriteFile(pidFile, []byte(fmt.Sprintf("%d %d\n", cmd.Process.Pid, pgid)), 0600)
+	proc := &managedProcess{
+		cmd:  cmd,
+		done: make(chan struct{}),
+		pid:  cmd.Process.Pid,
 	}
-
-	// Asynchronously monitor process termination
-	go func(serviceName string, runningCmd *exec.Cmd, logHandle *os.File) {
-		_ = runningCmd.Wait()
-		_ = logHandle.Close()
-
-		pidFile := filepath.Join(l.pidsDir, fmt.Sprintf("%s.pid", serviceName))
-		_ = os.Remove(pidFile)
-
-		l.mu.Lock()
-		if current, exists := l.processes[serviceName]; exists && current == runningCmd {
-			delete(l.processes, serviceName)
-		}
-		l.mu.Unlock()
-	}(name, cmd, lf)
-
+	if pgid, err := getProcessGroupID(cmd.Process.Pid); err == nil {
+		proc.pgid = pgid
+	}
+	if identity, err := processIdentity(cmd.Process.Pid); err == nil {
+		proc.identity = identity
+	}
+	l.processes[name] = proc
+	l.lastSeen[name] = l.now()
+	l.activity[name]++
+	if proc.identity != "" {
+		_ = writePIDFile(l.pidPath(name), pidRecord{pid: proc.pid, pgid: proc.pgid, identity: proc.identity})
+	}
+	go l.monitorProcess(name, proc, lf)
 	return nil
 }
 
+func (l *Launcher) monitorProcess(name string, proc *managedProcess, logHandle *os.File) {
+	_ = proc.cmd.Wait()
+	_ = logHandle.Close()
+
+	l.mu.Lock()
+	current, stillCurrent := l.processes[name]
+	if stillCurrent && current == proc {
+		delete(l.processes, name)
+	}
+	l.mu.Unlock()
+	if stillCurrent && current == proc {
+		_ = os.Remove(l.pidPath(name))
+	}
+	close(proc.done)
+}
+
 func (l *Launcher) Stop(rawName string) error {
+	if l.initErr != nil {
+		return l.initErr
+	}
 	name := sanitizeName(rawName)
 	entry, found := l.reg.Get(name)
 	if !found {
 		return fmt.Errorf("service %s not found in registry", name)
 	}
 
-	// 1. If custom StopCmd defined, execute it first
+	var errs []error
 	if entry.StopCmd != "" {
-		cmd := exec.Command("bash", "-c", entry.StopCmd)
+		cmd := shellCommand(entry.StopCmd)
 		if entry.LaunchDir != "" {
 			cmd.Dir = entry.LaunchDir
 		}
-		_ = cmd.Run()
+		if err := cmd.Run(); err != nil {
+			errs = append(errs, fmt.Errorf("stop command failed: %w", err))
+		}
 	}
 
-	// 2. Terminate any managed background process group
 	l.mu.Lock()
-	cmd, hasProcess := l.processes[name]
-	if hasProcess && cmd.Process != nil {
-		delete(l.processes, name)
-	}
+	proc := l.processes[name]
 	l.mu.Unlock()
-
-	if hasProcess && cmd.Process != nil {
-		pgid, err := getProcessGroupID(cmd.Process.Pid)
-		if err == nil {
-			_ = signalProcessGroup(pgid, syscall.SIGTERM)
-		} else {
-			_ = signalProcess(cmd.Process.Pid, syscall.SIGTERM)
+	if proc != nil {
+		if err := l.terminateManaged(proc); err != nil {
+			errs = append(errs, err)
 		}
-
-		// Wait briefly then SIGKILL if needed
-		done := make(chan error, 1)
-		go func() {
-			_, err := cmd.Process.Wait()
-			done <- err
-		}()
-
-		select {
-		case <-done:
-		case <-time.After(1 * time.Second):
-			if pgid > 0 {
-				_ = signalProcessGroup(pgid, syscall.SIGKILL)
-			} else {
-				_ = cmd.Process.Kill()
-			}
-		}
+	} else if err := l.stopFromPIDFile(name); err != nil {
+		errs = append(errs, err)
 	}
 
-	// 3. Deterministic persistent pidfile cleanup across restarts
-	pidFile := filepath.Join(l.pidsDir, fmt.Sprintf("%s.pid", name))
-	if pidData, err := os.ReadFile(pidFile); err == nil {
-		var pid, pgid int
-		if _, err := fmt.Sscanf(string(pidData), "%d %d", &pid, &pgid); err == nil {
-			if pgid > 0 {
-				_ = signalProcessGroup(pgid, syscall.SIGTERM)
-				time.Sleep(100 * time.Millisecond)
-				if err := signalProcessGroup(pgid, syscall.Signal(0)); err == nil {
-					_ = signalProcessGroup(pgid, syscall.SIGKILL)
-				}
-			} else if pid > 0 {
-				_ = signalProcess(pid, syscall.SIGTERM)
-				time.Sleep(100 * time.Millisecond)
-				if err := signalProcess(pid, syscall.Signal(0)); err == nil {
-					_ = signalProcess(pid, syscall.SIGKILL)
-				}
-			}
-		}
-		_ = os.Remove(pidFile)
+	if checkServiceHealth(entry.Port, entry.HealthPath) && !waitForUnhealthy(entry.Port, entry.HealthPath, time.Second) {
+		errs = append(errs, fmt.Errorf("service %s is still healthy on port %d", name, entry.Port))
 	}
-
-	// 4. Deterministic socket reclaim failsafe if still listening
-	if checkServiceHealth(entry.Port, entry.HealthPath) {
-		cmd := exec.Command("fuser", "-k", "-n", "tcp", fmt.Sprintf("%d", entry.Port))
-		_ = cmd.Run()
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
-
 	return nil
+}
+
+func (l *Launcher) terminateManaged(proc *managedProcess) error {
+	select {
+	case <-proc.done:
+		return nil
+	default:
+	}
+	signalAndWait := func(sig syscall.Signal, timeout time.Duration) bool {
+		if proc.pgid > 0 {
+			_ = signalProcessGroup(proc.pgid, sig)
+		} else {
+			_ = signalProcess(proc.pid, sig)
+		}
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-proc.done:
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	if !signalAndWait(syscall.SIGTERM, time.Second) {
+		if !signalAndWait(syscall.SIGKILL, time.Second) {
+			return fmt.Errorf("managed process %d did not exit", proc.pid)
+		}
+	}
+	if proc.pgid > 0 {
+		_ = signalProcessGroup(proc.pgid, syscall.SIGKILL)
+	}
+	return nil
+}
+
+func (l *Launcher) stopFromPIDFile(name string) error {
+	path := l.pidPath(name)
+	record, err := readPIDFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		_ = os.Remove(path)
+		return fmt.Errorf("invalid pidfile %s: %w", path, err)
+	}
+	if record.identity == "" {
+		_ = os.Remove(path)
+		return fmt.Errorf("refusing to signal %s without a process identity", path)
+	}
+	current, err := processIdentity(record.pid)
+	if err != nil {
+		_ = os.Remove(path)
+		return nil
+	}
+	if current != record.identity {
+		_ = os.Remove(path)
+		return fmt.Errorf("stale pidfile %s: process identity changed", path)
+	}
+
+	send := func(sig syscall.Signal) {
+		if record.pgid > 0 {
+			_ = signalProcessGroup(record.pgid, sig)
+		} else {
+			_ = signalProcess(record.pid, sig)
+		}
+	}
+	send(syscall.SIGTERM)
+	if !waitForPIDExit(record, time.Second) {
+		send(syscall.SIGKILL)
+		if !waitForPIDExit(record, time.Second) {
+			return fmt.Errorf("process %d from %s did not exit", record.pid, path)
+		}
+	}
+	_ = os.Remove(path)
+	return nil
+}
+
+func waitForPIDExit(record pidRecord, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if record.pgid > 0 {
+			if err := signalProcessGroup(record.pgid, 0); err != nil {
+				return true
+			}
+		} else {
+			current, err := processIdentity(record.pid)
+			if err != nil || current != record.identity {
+				return true
+			}
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func waitForUnhealthy(port int, path string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if !checkServiceHealth(port, path) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func writePIDFile(path string, record pidRecord) error {
+	data := fmt.Sprintf("%d %d %s\n", record.pid, record.pgid, base64.StdEncoding.EncodeToString([]byte(record.identity)))
+	return os.WriteFile(path, []byte(data), 0600)
+}
+
+func readPIDFile(path string) (pidRecord, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return pidRecord{}, err
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) < 2 {
+		return pidRecord{}, fmt.Errorf("expected pid and pgid")
+	}
+	pid, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return pidRecord{}, fmt.Errorf("invalid pid %q", fields[0])
+	}
+	pgid, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return pidRecord{}, fmt.Errorf("invalid pgid %q", fields[1])
+	}
+	record := pidRecord{pid: pid, pgid: pgid}
+	if len(fields) >= 3 {
+		identity, err := base64.StdEncoding.DecodeString(fields[2])
+		if err != nil {
+			return pidRecord{}, fmt.Errorf("invalid process identity: %w", err)
+		}
+		record.identity = string(identity)
+	}
+	return record, nil
 }

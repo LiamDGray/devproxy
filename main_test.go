@@ -147,7 +147,7 @@ func TestCLIAllocMakefileAutoDetect(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
 	appDir := filepath.Join(tmpDir, "sample-project")
-	_ = os.MkdirAll(appDir, 0755)
+	mustMkdirAll(t, appDir)
 
 	// Create a Makefile with dev: and stop: targets
 	makefilePath := filepath.Join(appDir, "Makefile")
@@ -185,7 +185,7 @@ func TestCLIInitCommand(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
 	appDir := filepath.Join(tmpDir, "polyglot-node-app")
-	_ = os.MkdirAll(appDir, 0755)
+	mustMkdirAll(t, appDir)
 
 	var out bytes.Buffer
 	err := runCLI([]string{"init", "polyglot-node-app", "--lang", "ts", "--dir", appDir, "--config", configPath}, &out)

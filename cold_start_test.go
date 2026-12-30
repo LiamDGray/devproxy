@@ -29,7 +29,7 @@ func TestColdStartAPIRequestReturns503RetryAfterJSON(t *testing.T) {
 	h := NewProxyHandler(reg, 8000)
 
 	// POST JSON API request should get 503 + Retry-After + JSON (not 200 HTML splash)
-	req := httptest.NewRequest(http.MethodPost, "/qwen4-uncensored/v1/chat/completions", strings.NewReader(`{"messages":[]}`))
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/qwen4-uncensored/v1/chat/completions", strings.NewReader(`{"messages":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	rec := httptest.NewRecorder()
@@ -62,7 +62,7 @@ func TestColdStartGETAcceptJSONReturns503(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = reg.Upsert(RouteEntry{
+	mustUpsert(t, reg, RouteEntry{
 		Name:       "api-svc",
 		Port:       getFreeTestPort(t),
 		HealthPath: "/health",
@@ -70,7 +70,7 @@ func TestColdStartGETAcceptJSONReturns503(t *testing.T) {
 	})
 
 	h := NewProxyHandler(reg, 8000)
-	req := httptest.NewRequest(http.MethodGet, "/api-svc/health", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost:8000/api-svc/health", nil)
 	req.Header.Set("Accept", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -85,7 +85,7 @@ func TestIdleReaperStopsOnlyIdleServices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = reg.Upsert(RouteEntry{
+	mustUpsert(t, reg, RouteEntry{
 		Name:           "idle-svc",
 		Port:           18993,
 		HealthPath:     "/health",
@@ -93,7 +93,7 @@ func TestIdleReaperStopsOnlyIdleServices(t *testing.T) {
 		StopCmd:        "true",
 		IdleTimeoutSec: 60,
 	})
-	_ = reg.Upsert(RouteEntry{
+	mustUpsert(t, reg, RouteEntry{
 		Name:           "busy-svc",
 		Port:           18994,
 		HealthPath:     "/health",
@@ -101,7 +101,7 @@ func TestIdleReaperStopsOnlyIdleServices(t *testing.T) {
 		StopCmd:        "true",
 		IdleTimeoutSec: 60,
 	})
-	_ = reg.Upsert(RouteEntry{
+	mustUpsert(t, reg, RouteEntry{
 		Name:           "pinned-svc",
 		Port:           18995,
 		HealthPath:     "/health",
@@ -145,7 +145,7 @@ func TestIdleReaperSeedsUnknownRunningServiceWithoutKilling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = reg.Upsert(RouteEntry{
+	mustUpsert(t, reg, RouteEntry{
 		Name:           "seeded-svc",
 		Port:           18996,
 		HealthPath:     "/health",

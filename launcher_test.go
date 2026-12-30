@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"runtime"
 	"testing"
-	"time"
 )
 
 func getFreeTestPort(t *testing.T) int {
@@ -18,6 +18,7 @@ func getFreeTestPort(t *testing.T) int {
 }
 
 func TestLauncherStartAndStop(t *testing.T) {
+	requireTool(t, "bash")
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
 
@@ -27,14 +28,15 @@ func TestLauncherStartAndStop(t *testing.T) {
 	}
 
 	testPort := getFreeTestPort(t)
+	ready := newReadyListener(t)
+	readyPort := ready.Addr().(*net.TCPAddr).Port
 
-	// Register a mock HTTP server served by the Go test binary itself.
 	err = reg.Upsert(RouteEntry{
 		Name:        "test-server",
 		Port:        testPort,
 		Description: "Mock test server",
 		HealthPath:  "/",
-		LaunchCmd:   testHTTPServerCommand(t, testPort),
+		LaunchCmd:   testHTTPServerCommand(t, testPort, readyPort),
 	})
 	if err != nil {
 		t.Fatalf("failed to upsert route: %v", err)
@@ -43,46 +45,27 @@ func TestLauncherStartAndStop(t *testing.T) {
 	launcher := NewLauncher(reg)
 	t.Cleanup(func() { _ = launcher.Stop("test-server") })
 
-	// 1. Launch
-	err = launcher.Launch("test-server")
-	if err != nil {
+	if err := launcher.Launch("test-server"); err != nil {
 		t.Fatalf("failed to launch: %v", err)
 	}
-
-	// Wait up to 3s for health
-	started := false
-	for i := 0; i < 30; i++ {
-		if checkServiceHealth(testPort, "/") {
-			started = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !started {
-		t.Fatalf("server failed to start on port %d within 3s", testPort)
+	waitForHelperReady(t, ready)
+	if !checkServiceHealth(testPort, "/") {
+		t.Fatalf("server is not healthy after readiness signal on port %d", testPort)
 	}
 
-	// 2. Stop
-	err = launcher.Stop("test-server")
-	if err != nil {
+	if err := launcher.Stop("test-server"); err != nil {
 		t.Fatalf("failed to stop: %v", err)
 	}
-
-	// Wait up to 3s for port to close
-	stopped := false
-	for i := 0; i < 30; i++ {
-		if !checkServiceHealth(testPort, "/") {
-			stopped = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !stopped {
-		t.Errorf("server did not stop on port %d within 3s", testPort)
+	if checkServiceHealth(testPort, "/") {
+		t.Errorf("server did not stop on port %d", testPort)
 	}
 }
 
 func TestLauncherCustomStopCommand(t *testing.T) {
+	requireTool(t, "bash")
+	if runtime.GOOS == "windows" {
+		t.Skip("custom stop test uses the Unix touch command")
+	}
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
 	reg, err := NewRegistry(configPath)
@@ -91,13 +74,15 @@ func TestLauncherCustomStopCommand(t *testing.T) {
 	}
 
 	testPort := getFreeTestPort(t)
+	ready := newReadyListener(t)
 	markerFile := filepath.Join(tmpDir, "stopped.marker")
 
 	err = reg.Upsert(RouteEntry{
-		Name:      "custom-stop-app",
-		Port:      testPort,
-		LaunchCmd: testHTTPServerCommand(t, testPort),
-		StopCmd:   fmt.Sprintf("touch %s", shellQuote(markerFile)),
+		Name:       "custom-stop-app",
+		Port:       testPort,
+		HealthPath: "/",
+		LaunchCmd:  testHTTPServerCommand(t, testPort, ready.Addr().(*net.TCPAddr).Port),
+		StopCmd:    fmt.Sprintf("touch %s", shellQuote(markerFile)),
 	})
 	if err != nil {
 		t.Fatalf("failed to upsert route: %v", err)
@@ -108,17 +93,9 @@ func TestLauncherCustomStopCommand(t *testing.T) {
 	if err := launcher.Launch("custom-stop-app"); err != nil {
 		t.Fatalf("failed to launch: %v", err)
 	}
-
-	started := false
-	for i := 0; i < 30; i++ {
-		if checkServiceHealth(testPort, "/") {
-			started = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !started {
-		t.Fatalf("server failed to start on port %d within 3s", testPort)
+	waitForHelperReady(t, ready)
+	if !checkServiceHealth(testPort, "/") {
+		t.Fatalf("server failed to become healthy on port %d", testPort)
 	}
 
 	if err := launcher.Stop("custom-stop-app"); err != nil {
@@ -127,9 +104,16 @@ func TestLauncherCustomStopCommand(t *testing.T) {
 	if !fileExists(markerFile) {
 		t.Errorf("expected marker file %s to be created by StopCmd", markerFile)
 	}
+	if checkServiceHealth(testPort, "/") {
+		t.Errorf("server still healthy after custom stop command")
+	}
 }
 
 func TestLauncherDeterministicProcessGroupSurvival(t *testing.T) {
+	requireTool(t, "bash")
+	if runtime.GOOS == "windows" {
+		t.Skip("process-group persistence is Unix-only")
+	}
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
 
@@ -139,13 +123,14 @@ func TestLauncherDeterministicProcessGroupSurvival(t *testing.T) {
 	}
 
 	testPort := getFreeTestPort(t)
+	ready := newReadyListener(t)
 
 	err = reg.Upsert(RouteEntry{
 		Name:        "daemon-survivor",
 		Port:        testPort,
 		Description: "Mock daemon without custom stop command",
 		HealthPath:  "/",
-		LaunchCmd:   testHTTPServerCommand(t, testPort),
+		LaunchCmd:   testHTTPServerCommand(t, testPort, ready.Addr().(*net.TCPAddr).Port),
 	})
 	if err != nil {
 		t.Fatalf("failed to upsert route: %v", err)
@@ -155,40 +140,19 @@ func TestLauncherDeterministicProcessGroupSurvival(t *testing.T) {
 	if err := launcher1.Launch("daemon-survivor"); err != nil {
 		t.Fatalf("failed to launch: %v", err)
 	}
-
-	// Wait for health
-	started := false
-	for i := 0; i < 30; i++ {
-		if checkServiceHealth(testPort, "/") {
-			started = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !started {
-		t.Fatalf("server failed to start on port %d within 3s", testPort)
+	waitForHelperReady(t, ready)
+	if !checkServiceHealth(testPort, "/") {
+		t.Fatalf("server failed to become healthy on port %d", testPort)
 	}
 
 	// Instantiate a FRESH launcher (simulating DevProxy daemon restart)
 	launcher2 := NewLauncher(reg)
 	t.Cleanup(func() { _ = launcher2.Stop("daemon-survivor") })
 
-	// Stop using the fresh launcher instance
 	if err := launcher2.Stop("daemon-survivor"); err != nil {
 		t.Fatalf("failed to stop with fresh launcher: %v", err)
 	}
-
-	// Assert that port is released within 3s
-	stopped := false
-	for i := 0; i < 30; i++ {
-		if !checkServiceHealth(testPort, "/") {
-			stopped = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !stopped {
-		// Clean up rogue process if test failed
+	if checkServiceHealth(testPort, "/") {
 		t.Errorf("server was not stopped deterministically across launcher instances on port %d", testPort)
 	}
 }
