@@ -40,7 +40,7 @@ DevProxy is not a general-purpose production reverse proxy. It combines local pa
 | Port allocation | Yes (`18000–18999`, best-effort) | Yes (per dev server) | No | No | No | No | No |
 | App launch / idle stop | Yes / yes (optional) | Starts wrapped command / no app idle stop (proxy `--idle-exit`) | No / no | No / no | No / no | No / no | No / no |
 | Dashboard / management | Built-in dashboard + token-optional API | CLI/SDK/MCP; no built-in dashboard | Admin API; no built-in GUI | Dashboard + API | Config files + reload; no OSS GUI | Web GUI | Web GUI |
-| Agent tooling | CLI/JSON + repo-local skill; no MCP/SDK | Skill + MCP server + SDK | None specific | None specific | None specific | None specific | None specific |
+| Agent tooling | [Skill](skills/devproxy/SKILL.md) + CLI/JSON; no MCP/SDK | Skill + MCP server + SDK | None specific | None specific | None specific | None specific | None specific |
 | TLS / automatic HTTPS | No (front it with Tailscale Serve/Caddy) | Yes (local CA, port 443) | Yes (automatic) | Yes | Yes (manual config) | Yes | Yes |
 | Install size / runtime deps | **8.2 MB / 0 Go modules** | 1.1 MB / 0 npm runtime deps | 18.0 MB / 167 modules | 60.3 MB / 411 modules | 63.7 MB image / 3 system libs | 494.5 MB image / 50 npm deps | 113.5 MB / 226 modules |
 | Supply-chain risk | **Low** (stdlib-only binary; release gaps) | Low–medium | Medium | Medium–high | Medium | High | Medium–high |
