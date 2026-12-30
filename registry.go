@@ -93,18 +93,26 @@ func (r *Registry) loadLocked() error {
 		r.lastModTime = info.ModTime()
 	}
 
-	var list []RouteEntry
-	if err := json.Unmarshal(data, &list); err != nil {
+	routes, err := decodeRouteList(data)
+	if err != nil {
 		return fmt.Errorf("failed to parse registry json %s: %w", r.filePath, err)
 	}
+	r.routes = routes
+	return nil
+}
 
-	r.routes = make(map[string]RouteEntry, len(list))
+func decodeRouteList(data []byte) (map[string]RouteEntry, error) {
+	var list []RouteEntry
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, err
+	}
+	routes := make(map[string]RouteEntry, len(list))
 	for _, entry := range list {
 		if entry.Name != "" && entry.Port > 0 {
-			r.routes[entry.Name] = entry
+			routes[entry.Name] = entry
 		}
 	}
-	return nil
+	return routes, nil
 }
 
 func (r *Registry) checkReloadLocked() {
