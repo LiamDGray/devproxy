@@ -108,7 +108,7 @@ All seven previously deferred issues were fixed and closed:
   tests skip with clear messages when tools are absent; setup errors now fail tests;
   Windows process helpers have build-tagged tests and a Windows CI job.
 - **#7 personal helper script:** `scripts/assign_launch_commands.py` and its test were
-  removed. No maintainer-specific `/home/liam` paths remain in the repository.
+  removed. No maintainer-specific home-directory paths remain in the current tree.
 
 Also added:
 
@@ -158,7 +158,7 @@ review history.
 | Unauthenticated/CSRF-exposed management API and dashboard; other spoofable forwarding headers; unbounded JSON bodies/timeouts | [#4](https://github.com/LiamDGray/devproxy/issues/4) |
 | Repo metadata cache staleness; launcher CWD fallback; health body not drained; on-demand launch errors discarded; help/alias documentation gaps | [#5](https://github.com/LiamDGray/devproxy/issues/5) |
 | Remaining sleep-based test synchronization, external `git`/`bash` assumptions, untested Windows runtime helpers, helper-env collision, unchecked setup errors/global cache | [#6](https://github.com/LiamDGray/devproxy/issues/6) |
-| `scripts/assign_launch_commands.py` contains maintainer-specific `/home/liam/src/...` paths | [#7](https://github.com/LiamDGray/devproxy/issues/7) |
+| `scripts/assign_launch_commands.py` contained maintainer-specific local filesystem paths | [#7](https://github.com/LiamDGray/devproxy/issues/7) |
 
 ### Accepted limitations (documented, not hidden)
 
