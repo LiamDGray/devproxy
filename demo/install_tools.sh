@@ -108,7 +108,7 @@ go_ok() {
   if [ "$major" -gt 1 ]; then
     return 0
   fi
-  [ "$major" -eq 1 ] && [ "$minor" -ge 23 ]
+  [ "$major" -eq 1 ] && [ "$minor" -ge 26 ]
 }
 
 ensure_go() {
@@ -121,7 +121,7 @@ ensure_go() {
   case "$(uname -s)" in
     Linux) goos=linux ;;
     Darwin) goos=darwin ;;
-    *) die "automatic Go installation supports Linux and macOS; install Go 1.23+ manually" ;;
+    *) die "automatic Go installation supports Linux and macOS; install Go 1.26+ manually" ;;
   esac
   case "$(uname -m)" in
     x86_64|amd64) goarch=amd64 ;;

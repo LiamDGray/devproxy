@@ -1,6 +1,6 @@
 # Static, dynamic, and benchmark analysis
 
-Snapshot taken **2026-12-30** with Go 1.23.2 on Linux/amd64 (Intel i7-7700HQ).
+Snapshot taken **2026-12-30** with Go 1.26.12 on Linux/amd64 (Intel i7-7700HQ).
 These are development signals, not a security audit or a production proof.
 
 ## Run it
@@ -21,21 +21,21 @@ are already installed; otherwise the script skips them with a message.
 
 | Analysis | Result |
 | --- | --- |
-| `gofmt -l .` | clean |
+| `gofmt` on tracked Go files | clean |
 | `go vet ./...` | PASS |
-| `go test ./...` | PASS (14.9s) |
-| coverage (`go test -coverpkg=./...`) | **78.2%** of statements across packages |
+| `go test ./...` | PASS (16.8s) |
+| coverage (`go test -coverprofile`) | **79.0%** root package; **78.1%** total across packages (`demo/app` has no tests) |
 | `go test -shuffle=on -count=1 ./...` | PASS |
-| `go test -race ./...` | PASS (16.3s) with `CC=cc`; the default `gcc` wrapper in this environment lacked `stddef.h` |
-| Fuzz `FuzzSanitizeName` (5s) | PASS; ~49,801 execs |
-| Fuzz `FuzzRenderMarkdownSafeLinks` (5s) | PASS; ~61,679 execs |
-| Fuzz `FuzzPrepareProxyRequest` (5s) | PASS; ~78,817 execs |
-| Fuzz `FuzzDecodeJSONBody` (5s) | PASS; ~85,825 execs |
-| Fuzz `FuzzValidateStateChanging` (5s) | PASS; ~42,673 execs |
-| Fuzz `FuzzDecodeRouteList` (5s) | PASS; ~80,981 execs |
-| Fuzz `FuzzIsAllowedHost` (5s) | PASS; ~62,518 execs |
-| `govulncheck@v1.1.4` (Go 1.23.2) | **findings**: 57 reachable standard-library vulnerabilities; tracked in issue #8 |
-| staticcheck / govulncheck / golangci-lint / gosec | not installed in the analysis script; issue #9 (govulncheck was run manually) |
+| `go test -race ./...` | PASS (~18.9s) with `CC=cc`; the default `gcc` wrapper in this environment lacked `stddef.h` |
+| Fuzz `FuzzSanitizeName` (5s) | PASS; ~78,008 execs |
+| Fuzz `FuzzRenderMarkdownSafeLinks` (5s) | PASS; ~83,021 execs |
+| Fuzz `FuzzPrepareProxyRequest` (5s) | PASS; ~100,093 execs |
+| Fuzz `FuzzDecodeJSONBody` (5s) | PASS; ~116,078 execs |
+| Fuzz `FuzzValidateStateChanging` (5s) | PASS; ~59,885 execs |
+| Fuzz `FuzzDecodeRouteList` (5s) | PASS; ~103,150 execs |
+| Fuzz `FuzzIsAllowedHost` (5s) | PASS; ~58,399 execs |
+| `govulncheck@v1.11.0` (Go 1.26.12) | **No vulnerabilities found.** Go toolchain upgrade resolved the prior 57 standard-library findings (issue #8). |
+| staticcheck / golangci-lint / gosec | not installed; tracked in issue #9 |
 
 ## Benchmarks
 
@@ -47,33 +47,32 @@ CGO_ENABLED=0 go test -run '^$' -bench . -benchmem ./...
 
 | Benchmark | ns/op | B/op | allocs/op |
 | --- | ---: | ---: | ---: |
-| `BenchmarkReverseProxyGET` | 452,894 | 45,466 | 101 |
-| `BenchmarkServeHTTPWithHealthCheck` | 844,703 | 52,159 | 188 |
-| `BenchmarkRegistryUpsert` | 346,838 | 5,705 | 55 |
-| `BenchmarkRegistryGet` | 10,351 | 456 | 7 |
-| `BenchmarkRenderMarkdown` | 122,272 | 20,646 | 221 |
+| `BenchmarkReverseProxyGET` | 402,294 | 45,118 | 97 |
+| `BenchmarkServeHTTPWithHealthCheck` | 683,628 | 51,994 | 177 |
+| `BenchmarkRegistryUpsert` | 298,364 | 5,577 | 52 |
+| `BenchmarkRegistryGet` | 5,293 | 384 | 4 |
+| `BenchmarkRenderMarkdown` | 65,053 | 20,661 | 219 |
 
 These are loopback microbenchmarks using `httptest`; they are useful for spotting relative
 costs, not for comparing machines or claiming production throughput.
 
 ### What the numbers point at
 
-- The full `ServeHTTP` path costs roughly **0.84ms** per request here, versus **0.45ms** for
+- The full `ServeHTTP` path costs roughly **0.68ms** per request here, versus **0.40ms** for
   the reverse proxy alone. The difference includes the per-request health probe and the
   registry lookup. That suggests a short-lived health cache or background health state is
   worth evaluating if proxy latency becomes a priority. Cross-process registry safety and
   the current simple health semantics were prioritized in this pass.
-- `RegistryUpsert` costs roughly **0.35ms** because it takes the cross-process lock,
-  reloads, and atomically writes the registry. `RegistryGet` costs about **10µs**. That is
+- `RegistryUpsert` costs roughly **0.30ms** because it takes the cross-process lock,
+  reloads, and atomically writes the registry. `RegistryGet` costs about **5µs**. That is
   the intended tradeoff after issue #3.
-- The Markdown renderer takes about **0.12ms** for the sample document and is only on the
+- The Markdown renderer takes about **0.065ms** for the sample document and is only on the
   headless documentation path.
 
 ## Additional analyses worth running later
 
 Tracked as repository issues:
 
-- **#8:** upgrade the Go toolchain and resolve the `govulncheck` standard-library findings.
 - **#9:** add pinned `staticcheck`, `golangci-lint`, and `gosec` checks.
 - **#10:** load-test a real `devproxy serve` process with an external HTTP load generator
   and collect `pprof` CPU/memory/trace profiles.
@@ -83,7 +82,8 @@ Tracked as repository issues:
 - **#14:** scheduled/long-running fuzz campaigns.
 
 GitHub Actions now runs the test suite on macOS and Windows (Windows launcher shell tests
-skip under #13) plus the race detector on Linux. The recorded demo was run on Linux.
+skip under #13) plus the race detector and `govulncheck` on Linux. The recorded demo was
+run on Linux.
 
 ## Code
 

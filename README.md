@@ -76,7 +76,7 @@ Download the binary for your platform (Linux, macOS, Windows) from the [Releases
 go install github.com/LiamDGray/devproxy@latest
 ```
 
-**Or build from this checkout:**
+**Or build from this checkout** (requires Go 1.26+):
 ```bash
 go build -o devproxy .
 ```

@@ -28,7 +28,12 @@ WORK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/devproxy-analysis.XXXXXX")"
 trap 'rm -rf "$WORK_TMP"' EXIT
 
 echo "== gofmt =="
-unformatted="$(gofmt -l .)"
+go_files="$(find . -path ./.git -prune -o -path ./.tools -prune -o -name '*.go' -print)"
+if [ -n "$go_files" ]; then
+  unformatted="$(printf '%s\n' "$go_files" | xargs gofmt -l)"
+else
+  unformatted=""
+fi
 if [ -n "$unformatted" ]; then
   printf '%s\n' "$unformatted"
   exit 1
@@ -42,7 +47,7 @@ echo "== tests =="
 CGO_ENABLED=0 go test ./...
 
 echo "== coverage =="
-CGO_ENABLED=0 go test -coverpkg=./... -coverprofile="$WORK_TMP/cover.out" ./...
+CGO_ENABLED=0 go test -coverprofile="$WORK_TMP/cover.out" ./...
 go tool cover -func="$WORK_TMP/cover.out" | tail -1
 
 echo "== shuffled tests =="
