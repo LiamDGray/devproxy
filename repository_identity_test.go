@@ -14,7 +14,7 @@ func TestAgentSkillIsDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read %s: %v", skillPath, err)
 	}
-	skillText := string(skill)
+	skillText := strings.ReplaceAll(string(skill), "\r\n", "\n")
 	if !strings.HasPrefix(skillText, "---\nname: devproxy\ndescription:") {
 		t.Errorf("%s does not start with the devproxy skill frontmatter", skillPath)
 	}
