@@ -23,13 +23,19 @@ are already installed; otherwise the script skips them with a message.
 | --- | --- |
 | `gofmt -l .` | clean |
 | `go vet ./...` | PASS |
-| `go test ./...` | PASS (14.4s) |
-| coverage (`go test -coverpkg=./...`) | **78.1%** of statements across packages |
+| `go test ./...` | PASS (14.9s) |
+| coverage (`go test -coverpkg=./...`) | **78.2%** of statements across packages |
 | `go test -shuffle=on -count=1 ./...` | PASS |
+| `go test -race ./...` | PASS (16.3s) with `CC=cc`; the default `gcc` wrapper in this environment lacked `stddef.h` |
 | Fuzz `FuzzSanitizeName` (5s) | PASS; ~49,801 execs |
 | Fuzz `FuzzRenderMarkdownSafeLinks` (5s) | PASS; ~61,679 execs |
-| `go test -race ./...` | **blocked** by missing C headers (`stddef.h`) in this environment |
-| staticcheck / govulncheck / golangci-lint / gosec | not installed; skipped |
+| Fuzz `FuzzPrepareProxyRequest` (5s) | PASS; ~78,817 execs |
+| Fuzz `FuzzDecodeJSONBody` (5s) | PASS; ~85,825 execs |
+| Fuzz `FuzzValidateStateChanging` (5s) | PASS; ~42,673 execs |
+| Fuzz `FuzzDecodeRouteList` (5s) | PASS; ~80,981 execs |
+| Fuzz `FuzzIsAllowedHost` (5s) | PASS; ~62,518 execs |
+| `govulncheck@v1.1.4` (Go 1.23.2) | **findings**: 57 reachable standard-library vulnerabilities; tracked in issue #8 |
+| staticcheck / govulncheck / golangci-lint / gosec | not installed in the analysis script; issue #9 (govulncheck was run manually) |
 
 ## Benchmarks
 
@@ -65,19 +71,20 @@ costs, not for comparing machines or claiming production throughput.
 
 ## Additional analyses worth running later
 
-- Install and run `staticcheck`, `govulncheck`, `golangci-lint`, and `gosec` from pinned
-  tool releases; publish the results or fix findings.
-- Install C development headers and run `go test -race ./...`; this was not possible in
-  the current environment.
-- Run longer fuzz campaigns (minutes rather than seconds) and add fuzz targets for JSON
-  API decoding, proxy header handling, and configured route entries.
-- Load-test a real `devproxy serve` process with an external HTTP load generator and
-  collect `pprof` CPU/memory/trace profiles; current benchmarks use an in-process recorder.
-- Soak-test the idle reaper, launch/stop cycles, and registry reloads over time.
-- Exercise launcher/runtime behavior on macOS and Windows; currently the test suite and
-  demo were run on Linux.
-- Publish an SBOM and signed release assets when releases begin (see
-  [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md)).
+Tracked as repository issues:
+
+- **#8:** upgrade the Go toolchain and resolve the `govulncheck` standard-library findings.
+- **#9:** add pinned `staticcheck`, `golangci-lint`, and `gosec` checks.
+- **#10:** load-test a real `devproxy serve` process with an external HTTP load generator
+  and collect `pprof` CPU/memory/trace profiles.
+- **#11:** add soak tests for the idle reaper, launch/stop cycles, and registry reloads.
+- **#12:** publish an SBOM and sign release artifacts.
+- **#13:** Windows launcher runtime support and coverage.
+- **#14:** scheduled/long-running fuzz campaigns.
+
+macOS/Windows runtime coverage is being added through GitHub Actions; the current local
+suite and demo were run on Linux. Windows launcher shell behavior remains the separate
+#13 limitation.
 
 ## Code
 

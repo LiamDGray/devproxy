@@ -69,7 +69,7 @@ fi
 
 if [ "$MODE" = "--fuzz" ] || [ "$MODE" = "--all" ]; then
   echo "== fuzz =="
-  for target in FuzzSanitizeName FuzzRenderMarkdownSafeLinks; do
+  for target in FuzzSanitizeName FuzzRenderMarkdownSafeLinks FuzzPrepareProxyRequest FuzzDecodeJSONBody FuzzValidateStateChanging FuzzDecodeRouteList FuzzIsAllowedHost; do
     echo "-- $target --"
     CGO_ENABLED=0 go test -run '^$' -fuzz "^${target}$" -fuzztime=5s .
   done
@@ -77,5 +77,5 @@ fi
 
 if [ "$MODE" = "--race" ] || [ "$MODE" = "--all" ]; then
   echo "== race detector =="
-  CGO_ENABLED=1 go test -race ./...
+  CGO_ENABLED=1 CC="${CC:-cc}" go test -race ./...
 fi

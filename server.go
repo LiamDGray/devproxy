@@ -87,19 +87,7 @@ func (h *ProxyHandler) getReverseProxy(targetPort int) *httputil.ReverseProxy {
 	p = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(targetURL)
-			pr.SetXForwarded()
-			pr.Out.Host = pr.In.Host
-			for _, header := range []string{
-				"Forwarded", "X-Real-IP", "X-Forwarded-Port",
-				"X-Forwarded-Prefix", "CF-Connecting-IP", "True-Client-IP",
-			} {
-				pr.Out.Header.Del(header)
-			}
-			proto := "http"
-			if pr.In.TLS != nil {
-				proto = "https"
-			}
-			pr.Out.Header.Set("X-Forwarded-Proto", proto)
+			prepareProxyRequest(pr)
 		},
 	}
 
@@ -117,6 +105,23 @@ func (h *ProxyHandler) getReverseProxy(targetPort int) *httputil.ReverseProxy {
 
 	h.proxies[targetPort] = p
 	return p
+}
+
+func prepareProxyRequest(pr *httputil.ProxyRequest) {
+	for _, header := range []string{
+		"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
+		"X-Real-IP", "X-Forwarded-Port", "X-Forwarded-Prefix",
+		"CF-Connecting-IP", "True-Client-IP",
+	} {
+		pr.Out.Header.Del(header)
+	}
+	pr.SetXForwarded()
+	pr.Out.Host = pr.In.Host
+	proto := "http"
+	if pr.In.TLS != nil {
+		proto = "https"
+	}
+	pr.Out.Header.Set("X-Forwarded-Proto", proto)
 }
 
 type redirectRewriter struct {
