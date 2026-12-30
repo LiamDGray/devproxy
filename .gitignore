@@ -1,4 +1,5 @@
-devproxy
+# Binary built by `go build -o devproxy .` at the repository root.
+/devproxy
 __pycache__/
 
 # Secrets

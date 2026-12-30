@@ -22,7 +22,7 @@ flowchart TD
 
 * **Port Range Coordination (`18000–18999`)**: Allocates ports from a fixed range by scanning the registry and probing for a free port. Allocation is best-effort, not an OS reservation.
 * **Top-Level Folder Routing**: Access any registered app directly via `http://localhost:8000/<app-name>/`. Proxied apps appear under top-level folders with automatic path forwarding and redirect rewriting, eliminating fragile subdomain and DNS setup.
-* **Scriptable CLI**: Usable from scripts, CI, and AI coding agents (for example Claude Code, Cursor, or Aider). Agents can allocate and query ports programmatically.
+* **Scriptable CLI + agent skill**: Usable from scripts, CI, and AI coding agents (for example Claude Code, Cursor, or Aider). Agents can allocate and query ports programmatically, and [`skills/devproxy/SKILL.md`](skills/devproxy/SKILL.md) provides a ready-to-install workflow and safety guide.
 * **Headless Service Previews**: Flag backend or CLI tools with `--no-frontend`; visiting their folder renders their `README.md` styled with a dark theme. Mermaid diagrams load from jsDelivr, so rendering them needs network access.
 * **On-Demand Lifecycle Launcher**: Launch Podman/Docker containers or background servers on demand when their endpoint is requested.
 * **Single static binary**: Written in Go with `CGO_ENABLED=0`. Optional launcher and scaffold features invoke `bash`/`cmd`, `git`, `make`, and Podman/krun.
@@ -40,7 +40,7 @@ DevProxy is not a general-purpose production reverse proxy. It combines local pa
 | Port allocation | Yes (`18000–18999`, best-effort) | Yes (per dev server) | No | No | No | No | No |
 | App launch / idle stop | Yes / yes (optional) | Starts wrapped command / no app idle stop (proxy `--idle-exit`) | No / no | No / no | No / no | No / no | No / no |
 | Dashboard / management | Built-in dashboard + token-optional API | CLI/SDK/MCP; no built-in dashboard | Admin API; no built-in GUI | Dashboard + API | Config files + reload; no OSS GUI | Web GUI | Web GUI |
-| Agent tooling | CLI/JSON; no MCP/SDK | Skill + MCP server + SDK | None specific | None specific | None specific | None specific | None specific |
+| Agent tooling | CLI/JSON + repo-local skill; no MCP/SDK | Skill + MCP server + SDK | None specific | None specific | None specific | None specific | None specific |
 | TLS / automatic HTTPS | No (front it with Tailscale Serve/Caddy) | Yes (local CA, port 443) | Yes (automatic) | Yes | Yes (manual config) | Yes | Yes |
 | Install size / runtime deps | **8.2 MB / 0 Go modules** | 1.1 MB / 0 npm runtime deps | 18.0 MB / 167 modules | 60.3 MB / 411 modules | 63.7 MB image / 3 system libs | 494.5 MB image / 50 npm deps | 113.5 MB / 226 modules |
 | Supply-chain risk | **Low** (stdlib-only binary; release gaps) | Low–medium | Medium | Medium–high | Medium | High | Medium–high |
@@ -113,7 +113,9 @@ Now access your app directly at `http://localhost:8000/myapp/`.
 
 ---
 
-## Agent Integration (`AGENTS.md` / Prompts)
+## Agent Integration (`AGENTS.md` / Prompts / Skill)
+
+A repo-local agent skill is in [`skills/devproxy/SKILL.md`](skills/devproxy/SKILL.md). Agents that discover repository skills can read it directly; otherwise copy `skills/devproxy/` into your agent's skill directory (for example `~/.agents/skills/devproxy/` or `.claude/skills/devproxy/`).
 
 When using autonomous coding agents (Antigravity, Claude Code, Cursor, Aider, OpenHands), add this snippet to your root `AGENTS.md` or system instructions to enforce clean port allocation:
 

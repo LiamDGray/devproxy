@@ -8,6 +8,30 @@ import (
 	"testing"
 )
 
+func TestAgentSkillIsDocumented(t *testing.T) {
+	skillPath := filepath.Join(".", "skills", "devproxy", "SKILL.md")
+	skill, err := os.ReadFile(skillPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", skillPath, err)
+	}
+	skillText := string(skill)
+	if !strings.HasPrefix(skillText, "---\nname: devproxy\ndescription:") {
+		t.Errorf("%s does not start with the devproxy skill frontmatter", skillPath)
+	}
+	for _, want := range []string{"devproxy alloc", "devproxy serve", "devproxy register"} {
+		if !strings.Contains(skillText, want) {
+			t.Errorf("%s does not document %q", skillPath, want)
+		}
+	}
+	readme, err := os.ReadFile(filepath.Join(".", "README.md"))
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	if !strings.Contains(string(readme), "skills/devproxy/SKILL.md") {
+		t.Error("README.md must link to skills/devproxy/SKILL.md")
+	}
+}
+
 func TestRepositoryIdentityMatchesModuleAndREADME(t *testing.T) {
 	const wantModule = "github.com/LiamDGray/devproxy"
 
