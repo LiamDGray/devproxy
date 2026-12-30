@@ -208,7 +208,7 @@ func (l *Launcher) Launch(rawName string) error {
 	}
 
 	logFile := filepath.Join(l.logDir, fmt.Sprintf("%s.log", name))
-	lf, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	lf, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600) // #nosec G304 -- path is under the configured log directory
 	if err != nil {
 		return fmt.Errorf("failed to open log file %s: %w", logFile, err)
 	}
@@ -417,7 +417,7 @@ func writePIDFile(path string, record pidRecord) error {
 }
 
 func readPIDFile(path string) (pidRecord, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the configured pid file
 	if err != nil {
 		return pidRecord{}, err
 	}

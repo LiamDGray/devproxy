@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "create test helper token: %v\n", err)
 		os.Exit(1)
 	}
-	os.Setenv("DEVPROXY_TEST_HELPER_TOKEN", hex.EncodeToString(nonce))
+	mustSetenv("DEVPROXY_TEST_HELPER_TOKEN", hex.EncodeToString(nonce))
 
 	// Keep every test run away from the real user's home, config and cache.
 	tmp, err := os.MkdirTemp("", "devproxy-test-home-")
@@ -40,9 +40,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "create isolated test home: %v\n", err)
 		os.Exit(1)
 	}
-	os.Setenv("HOME", tmp)
-	os.Setenv("USERPROFILE", tmp)
-	os.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, ".config"))
+	mustSetenv("HOME", tmp)
+	mustSetenv("USERPROFILE", tmp)
+	mustSetenv("XDG_CONFIG_HOME", filepath.Join(tmp, ".config"))
 
 	code := m.Run()
 	_ = os.RemoveAll(tmp)
@@ -177,4 +177,11 @@ func requireTool(t *testing.T, name string) {
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func mustSetenv(key, value string) {
+	if err := os.Setenv(key, value); err != nil {
+		fmt.Fprintf(os.Stderr, "set %s: %v\n", key, err)
+		os.Exit(1)
+	}
 }

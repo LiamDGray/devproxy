@@ -95,7 +95,7 @@ func (h *ProxyHandler) getReverseProxy(targetPort int) *httputil.ReverseProxy {
 	p.ErrorHandler = func(w http.ResponseWriter, req *http.Request, err error) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusBadGateway)
-		fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:2rem;">
+		_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:2rem;">
 <h2>502 Bad Gateway</h2>
 <p>Unable to connect to upstream service on port <strong>%d</strong>: %s</p>
 <p>Ensure the service is running and listening on <code>127.0.0.1:%d</code>.</p>
@@ -200,7 +200,7 @@ func checkServiceHealthWithClient(client *http.Client, port int, healthPath stri
 	if err != nil {
 		return false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	return resp.StatusCode >= 200 && resp.StatusCode < 400
 }
@@ -266,7 +266,7 @@ func (h *ProxyHandler) executeForwardAuth(w http.ResponseWriter, r *http.Request
 		http.Error(w, fmt.Sprintf("Authentication upstream error: %v", err), http.StatusBadGateway)
 		return false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusOK {
 		return true
@@ -336,7 +336,7 @@ func (h *ProxyHandler) validToken(r *http.Request) bool {
 func (h *ProxyHandler) requireAuthorization(w http.ResponseWriter, r *http.Request) bool {
 	if h.authToken == "" || h.validToken(r) {
 		if h.authToken != "" && r.URL.Query().Get("token") == h.authToken {
-			http.SetCookie(w, &http.Cookie{
+			http.SetCookie(w, &http.Cookie{ // #nosec G124 -- HttpOnly and SameSite are set; Secure is enabled when TLS is present
 				Name:     "devproxy_admin_token",
 				Value:    h.authToken,
 				Path:     "/",
@@ -429,9 +429,9 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		targetURL := fmt.Sprintf("http://localhost:%d%s", h.listenPort, targetPath)
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			http.Redirect(w, r, targetURL, http.StatusMovedPermanently)
+			http.Redirect(w, r, targetURL, http.StatusMovedPermanently) // #nosec G710 -- target is a sanitized local route path
 		} else {
-			http.Redirect(w, r, targetURL, http.StatusPermanentRedirect)
+			http.Redirect(w, r, targetURL, http.StatusPermanentRedirect) // #nosec G710 -- target is a sanitized local route path
 		}
 		return
 	}
@@ -456,13 +456,13 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Fallback: check if the un-prefixed asset was requested by a registered app via Referer
 		if _, refAppName := h.extractAppFromReferer(r); refAppName != "" {
 			targetURL := "/" + refAppName + r.URL.RequestURI()
-			http.Redirect(w, r, targetURL, http.StatusTemporaryRedirect)
+			http.Redirect(w, r, targetURL, http.StatusTemporaryRedirect) // #nosec G710 -- target is a sanitized local route path
 			return
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:2rem;">
+		_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:2rem;">
 <h2>404 Not Found</h2>
 <p>Service <code>%s</code> is not registered with DevProxy.</p>
 <p>Register it with: <code>devproxy alloc %s</code> or <code>devproxy register %s &lt;port&gt;</code></p>
@@ -643,7 +643,7 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 	default:
 		if _, refAppName := h.extractAppFromReferer(r); refAppName != "" {
 			targetURL := "/" + refAppName + r.URL.RequestURI()
-			http.Redirect(w, r, targetURL, http.StatusTemporaryRedirect)
+			http.Redirect(w, r, targetURL, http.StatusTemporaryRedirect) // #nosec G710 -- target is a sanitized local route path
 			return
 		}
 		http.NotFound(w, r)
@@ -683,7 +683,7 @@ func readRegularFile(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular file: %s", path)
 	}
-	return os.ReadFile(path)
+	return os.ReadFile(path) // #nosec G304 -- path is a README candidate under a configured LaunchDir
 }
 
 func (h *ProxyHandler) serveReadmeDocs(w http.ResponseWriter, entry RouteEntry) {
@@ -840,29 +840,29 @@ func renderMarkdownToHTML(input string) template.HTML {
 		// Headings
 		if strings.HasPrefix(trimmed, "# ") {
 			flushList()
-			out.WriteString(fmt.Sprintf(`<h1 style="font-size:2rem;font-weight:700;margin:1.8rem 0 0.8rem;color:#f8fafc;border-bottom:1px solid #1e293b;padding-bottom:0.5rem;">%s</h1>`+"\n", formatInline(trimmed[2:])))
+			_, _ = fmt.Fprintf(&out, `<h1 style="font-size:2rem;font-weight:700;margin:1.8rem 0 0.8rem;color:#f8fafc;border-bottom:1px solid #1e293b;padding-bottom:0.5rem;">%s</h1>`+"\n", formatInline(trimmed[2:]))
 			continue
 		}
 		if strings.HasPrefix(trimmed, "## ") {
 			flushList()
-			out.WriteString(fmt.Sprintf(`<h2 style="font-size:1.5rem;font-weight:600;margin:1.5rem 0 0.6rem;color:#f1f5f9;border-bottom:1px solid #1e293b;padding-bottom:0.4rem;">%s</h2>`+"\n", formatInline(trimmed[3:])))
+			_, _ = fmt.Fprintf(&out, `<h2 style="font-size:1.5rem;font-weight:600;margin:1.5rem 0 0.6rem;color:#f1f5f9;border-bottom:1px solid #1e293b;padding-bottom:0.4rem;">%s</h2>`+"\n", formatInline(trimmed[3:]))
 			continue
 		}
 		if strings.HasPrefix(trimmed, "### ") {
 			flushList()
-			out.WriteString(fmt.Sprintf(`<h3 style="font-size:1.25rem;font-weight:600;margin:1.2rem 0 0.5rem;color:#e2e8f0;">%s</h3>`+"\n", formatInline(trimmed[4:])))
+			_, _ = fmt.Fprintf(&out, `<h3 style="font-size:1.25rem;font-weight:600;margin:1.2rem 0 0.5rem;color:#e2e8f0;">%s</h3>`+"\n", formatInline(trimmed[4:]))
 			continue
 		}
 		if strings.HasPrefix(trimmed, "#### ") {
 			flushList()
-			out.WriteString(fmt.Sprintf(`<h4 style="font-size:1.1rem;font-weight:600;margin:1rem 0 0.4rem;color:#cbd5e1;">%s</h4>`+"\n", formatInline(trimmed[5:])))
+			_, _ = fmt.Fprintf(&out, `<h4 style="font-size:1.1rem;font-weight:600;margin:1rem 0 0.4rem;color:#cbd5e1;">%s</h4>`+"\n", formatInline(trimmed[5:]))
 			continue
 		}
 
 		// Blockquotes
 		if strings.HasPrefix(trimmed, "> ") {
 			flushList()
-			out.WriteString(fmt.Sprintf(`<blockquote style="border-left:4px solid #6366f1;padding:0.5rem 1rem;margin:1rem 0;background:rgba(99,102,241,0.05);color:#94a3b8;border-radius:0 6px 6px 0;">%s</blockquote>`+"\n", formatInline(trimmed[2:])))
+			_, _ = fmt.Fprintf(&out, `<blockquote style="border-left:4px solid #6366f1;padding:0.5rem 1rem;margin:1rem 0;background:rgba(99,102,241,0.05);color:#94a3b8;border-radius:0 6px 6px 0;">%s</blockquote>`+"\n", formatInline(trimmed[2:]))
 			continue
 		}
 
@@ -872,7 +872,7 @@ func renderMarkdownToHTML(input string) template.HTML {
 				out.WriteString(`<ul style="margin:0.8rem 0;padding-left:1.5rem;color:#cbd5e1;line-height:1.7;">` + "\n")
 				inList = true
 			}
-			out.WriteString(fmt.Sprintf(`<li>%s</li>`+"\n", formatInline(trimmed[2:])))
+			_, _ = fmt.Fprintf(&out, `<li>%s</li>`+"\n", formatInline(trimmed[2:]))
 			continue
 		}
 
@@ -884,7 +884,7 @@ func renderMarkdownToHTML(input string) template.HTML {
 
 		// Normal paragraph
 		flushList()
-		out.WriteString(fmt.Sprintf(`<p style="line-height:1.7;margin:0.8rem 0;color:#cbd5e1;">%s</p>`+"\n", formatInline(trimmed)))
+		_, _ = fmt.Fprintf(&out, `<p style="line-height:1.7;margin:0.8rem 0;color:#cbd5e1;">%s</p>`+"\n", formatInline(trimmed))
 	}
 
 	flushList()
@@ -892,7 +892,7 @@ func renderMarkdownToHTML(input string) template.HTML {
 		out.WriteString("</code></pre>\n")
 	}
 
-	return template.HTML(out.String())
+	return template.HTML(out.String()) // #nosec G203 -- Markdown renderer escapes user text, escapes Mermaid text, and validates link/image schemes
 }
 
 type RepoMetadata struct {
@@ -974,7 +974,7 @@ func inspectRepoMetadata(dir string, entry RouteEntry) RepoMetadata {
 				hasCode = true
 			}
 			if !f.IsDir() && (strings.HasSuffix(fname, ".mjs") || strings.HasSuffix(fname, ".py") || strings.HasSuffix(fname, ".js") || strings.HasSuffix(fname, ".go")) {
-				if content, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil {
+				if content, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil { // #nosec G304 -- file name comes from os.ReadDir under the configured LaunchDir
 					if strings.Contains(string(content), "modelcontextprotocol") || strings.Contains(string(content), "fastmcp") {
 						hasMCPKeywords = true
 					}
@@ -1005,9 +1005,9 @@ func inspectRepoMetadata(dir string, entry RouteEntry) RepoMetadata {
 	}
 
 	// Git commit inspection
-	cmdCheck := exec.Command("git", "-C", dir, "rev-parse", "--git-dir")
+	cmdCheck := exec.Command("git", "-C", dir, "rev-parse", "--git-dir") // #nosec G204 -- dir comes from trusted route metadata
 	if err := cmdCheck.Run(); err == nil {
-		cmd := exec.Command("git", "-C", dir, "log", "--format=%at")
+		cmd := exec.Command("git", "-C", dir, "log", "--format=%at") // #nosec G204 -- dir comes from trusted route metadata
 		if out, err := cmd.Output(); err == nil && len(out) > 0 {
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 			var timestamps []int64

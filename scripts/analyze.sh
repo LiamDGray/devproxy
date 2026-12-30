@@ -11,6 +11,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+if [ -d "$ROOT/.tools/bin" ]; then
+  export PATH="$ROOT/.tools/bin:$PATH"
+fi
 MODE="${1:-}"
 case "$MODE" in
   ""|--bench|--fuzz|--race|--all) ;;
@@ -57,10 +60,10 @@ for tool in staticcheck govulncheck golangci-lint gosec; do
   if command -v "$tool" >/dev/null 2>&1; then
     echo "== $tool =="
     case "$tool" in
-      staticcheck) staticcheck ./... ;;
-      govulncheck) govulncheck ./... ;;
-      golangci-lint) golangci-lint run ;;
-      gosec) gosec ./... ;;
+      staticcheck) CGO_ENABLED=0 staticcheck ./... ;;
+      govulncheck) CGO_ENABLED=0 govulncheck ./... ;;
+      golangci-lint) CGO_ENABLED=0 golangci-lint run --timeout 5m ;;
+      gosec) CGO_ENABLED=0 gosec -exclude-dir=.tools ./... ;;
     esac
   else
     echo "== $tool == (not installed; skipped)"

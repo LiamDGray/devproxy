@@ -61,8 +61,9 @@ Go/Python/ffmpeg/Playwright/edge-tts tooling into `.tools/` and records again.
 
 [ANALYSIS.md](ANALYSIS.md) records the current static, dynamic, coverage, fuzz, and
 benchmark results. Run the repeatable checks with `./scripts/analyze.sh` (add `--bench`,
-`--fuzz`, or `--race` for the heavier passes). The analysis is a development signal, not
-a security audit.
+`--fuzz`, or `--race` for the heavier passes). `./scripts/install_analysis_tools.sh`
+installs the pinned analyzers into `.tools/bin`. The analysis is a development signal,
+not a security audit.
 
 ## Quickstart
 

@@ -16,7 +16,7 @@ func configureProcessGroup(cmd *exec.Cmd) {
 }
 
 func shellCommand(command string) *exec.Cmd {
-	return exec.Command("bash", "-c", command)
+	return exec.Command("bash", "-c", command) // #nosec G204 -- commands come from trusted routes.json or CLI input, never HTTP requests
 }
 
 func getProcessGroupID(pid int) (int, error) {
@@ -46,7 +46,7 @@ func processIdentity(pid int) (string, error) {
 			}
 		}
 	}
-	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output() // #nosec G204 -- fixed ps arguments; pid is an integer
 	if err != nil {
 		return "", err
 	}

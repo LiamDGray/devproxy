@@ -199,15 +199,16 @@ review history.
   tests skip under issue #13. Live Podman/krun containers, Tailscale Serve, Caddy,
   systemd, ufw, and real forward-auth providers are not runtime-tested. The browser
   demo and Mermaid preview were exercised on Linux only.
-- **Analysis gaps:** the race detector and `govulncheck` were run. After the Go
+- **Analysis status:** the race detector and `govulncheck` were run. After the Go
   toolchain upgrade to 1.26.12, `govulncheck` reports no vulnerabilities (issue #8
-  resolved). `staticcheck`, `golangci-lint`, and `gosec` remain unrun (issue #9). No
-  external security audit has been performed. Passing tests are not proof of security.
+  resolved). `staticcheck`, `golangci-lint`, and `gosec` run in CI and pass (issue #9
+  resolved). No external security audit has been performed. Passing tests are not proof
+  of security.
 - **No signed release/SBOM yet:** the release workflow builds checksummed assets on
   tags, but no release/tag exists; `go install ...@latest` requires a published release.
 - **Supply-chain gaps:** actions are pinned and checksums are generated; `govulncheck`
-  now runs in CI. Release signing, SBOM publication, and scheduled long fuzzing remain
-  future work (see [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md) and issues #9, #12, #14).
+  and pinned static analyzers now run in CI. Release signing and SBOM publication remain
+  future work (see [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md) and issue #12).
 
 ## AI-agent involvement
 
