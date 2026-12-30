@@ -7,7 +7,7 @@ multi-project development. It allocates ports in the `18000-18999` range, regist
 routes under `http://localhost:8000/<app-name>/`, renders a dashboard, can launch or
 stop services on demand, and can render a project README for headless services.
 
-It is intended for **local development only**. It has no authentication or TLS.
+It is intended for **local development only**. It has no TLS; management token auth is optional on loopback and required for non-loopback binds.
 
 ## Sprint branch and commits
 
@@ -16,7 +16,9 @@ It is intended for **local development only**. It has no authentication or TLS.
   branch at the human's explicit request: merge commit `8d8797b`, pushed to
   `origin/main`.
 - Sprint code/docs commit: `7459238` (`chore: open-source readiness sprint`).
-- This report is committed separately on top of `7459238`.
+- Comparison table commit: `786a499` (`docs: add current comparison with comparable tools`).
+- Hardening, demo, and supply-chain commit: `1978f0b` (`feat: harden local proxy and add narrated demo`).
+- This report was originally committed as `479ea74` and is updated in a follow-up docs commit.
 - No sprint commit was merged into `main`.
 
 ## Commands run and results
@@ -27,17 +29,21 @@ directories inside a temporary directory under the repository.
 
 | Command | Result |
 | --- | --- |
-| `go test ./...` (baseline and final) | PASS (final ~13.7s on Linux) |
+| `go test ./...` (baseline, final, and after hardening/demo) | PASS (final 14.5s on Linux, including the demo app package) |
 | `go vet ./...` | PASS |
 | `go build ./...` | PASS |
 | `gofmt -l .` | empty (all Go files formatted) |
 | Cross-build `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64` with `CGO_ENABLED=0` | PASS |
 | `go test ./...` with isolated `HOME`/`XDG_CONFIG_HOME` | PASS; provided `HOME` remained empty. The Go command wrote telemetry under the temporary `XDG_CONFIG_HOME` (not the real user config). |
+| `CGO_ENABLED=0 GOOS=windows go test -c` | PASS (compiles the Windows helper tests) |
+| `python3 demo/record_demo.py` (Playwright + edge-tts + ffmpeg) | PASS; produced a 66.2s H.264/AAC video and poster frame |
+| `git diff --check` | PASS |
 
 Tools that could not be run because they are not installed: `staticcheck`,
 `govulncheck`, and `golangci-lint`. The Go race detector was not run (CGO/C
 toolchain headers unavailable). The suite's pre-push pre-commit hooks
-(`detect-private-key`, `detect-secrets`) passed.
+(`detect-private-key`, `detect-secrets`) passed. The demo needed network access for
+edge-tts and the Mermaid CDN.
 
 ## What changed in this sprint
 
@@ -67,9 +73,54 @@ toolchain headers unavailable). The suite's pre-push pre-commit hooks
 - **Registry error handling:** `Allocate` now returns save errors and rolls back
   in-memory changes when persistence fails.
 - **Documentation:** README now matches the CLI and behavior more closely, adds a
-  **Status and limits** section, and documents the non-authenticated local API,
+  **Status and limits** section, and documents the local API security model,
   `forward_auth` limits, best-effort port allocation, optional external tools, and
   the lack of a published release.
+
+## Follow-up hardening, demo, and supply-chain pass (`1978f0b`)
+
+All seven previously deferred issues were fixed and closed:
+
+- **#1 launcher lifecycle:** process identity is recorded and verified before signaling
+  stale pidfiles; Stop has a single `cmd.Wait` owner via a done channel, reports errors,
+  waits for the service to become unhealthy, and no longer runs a blanket `fuser -k`.
+  Windows helpers now release handles and use a liveness check. Failing tests were added
+  before the fixes.
+- **#2 idle reaper:** health checks run outside the launcher lock; a Touch during health
+  I/O increments a generation and cancels the pending stop; deterministic channel-based
+  tests cover both races.
+- **#3 registry locking:** writers use an atomic lock file plus reload-under-lock, so two
+  stale registry processes no longer lose routes or allocate the same port. `Allocate`,
+  `Upsert`, and `Remove` return save/lock errors and roll back in-memory changes. Reload
+  errors are stored in `ReloadError()` and logged.
+- **#4 management API security:** Host allowlist (loopback/`*.localhost` by default,
+  `--allowed-host` for Tailscale/MagicDNS), optional bearer token via `--auth-token` or
+  `DEVPROXY_AUTH_TOKEN` (required for non-loopback binds), Origin/Sec-Fetch-Site checks,
+  JSON Content-Type requirement, 64 KiB request-body limit, `ReadTimeout`, redacted
+  `/api/routes`, stripped forwarding headers, and tests for cross-origin, oversized-body,
+  header-spoofing, token, and Host cases.
+- **#5 low-severity findings:** metadata cache removed (no stale entry-dependent
+  results), launcher refuses a missing config directory instead of writing into CWD,
+  health responses are drained, on-demand launch errors are logged and returned to API
+  clients, and `--help` documents the real flags/aliases.
+- **#6 test determinism/runtime portability:** readiness is signaled with a TCP event
+  instead of sleep polling; helper-mode env is guarded by a random token; `bash`/`git`
+  tests skip with clear messages when tools are absent; setup errors now fail tests;
+  Windows process helpers have build-tagged tests and a Windows CI job.
+- **#7 personal helper script:** `scripts/assign_launch_commands.py` and its test were
+  removed. No maintainer-specific `/home/liam` paths remain in the repository.
+
+Also added:
+
+- **Demo:** [demo/devproxy-demo.mp4](demo/devproxy-demo.mp4) (66.2s, 1280x720 H.264/AAC),
+  poster frame, sample Go app, headless README/Mermaid route, and
+  [demo/record_demo.py](demo/record_demo.py). Narration uses the `en-US-AndrewNeural`
+  male voice. Browser actions were verified by extracting frames from the recording.
+- **Comparison metrics:** install-artifact sizes and direct/transitive dependency counts
+  for DevProxy and all comparables, including a final DevProxy measurement of
+  8,196,248 bytes (8.2 MB) with 0 Go modules. See [COMPARISON.md](COMPARISON.md).
+- **Supply-chain assessment:** [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md), pinned GitHub Actions
+  SHAs, per-asset release SHA-256 checksums, and the Windows helper CI job.
 
 ## Read-only review triage
 
@@ -94,7 +145,10 @@ findings are not treated as proof and no agent edited code during review.
 | Gofmt failures in `main.go`, `main_test.go`, `registry_test.go` | **Accepted, fixed**; `gofmt -l .` is clean. |
 | Cross-build test could download a toolchain | **Accepted, fixed** by setting `GOTOOLCHAIN=local`; CI covers the full cross-build matrix. |
 
-### Deferred (tracked as repository issues)
+### Originally deferred — all resolved in the follow-up pass
+
+All seven issues below were fixed/closed in commit `1978f0b`; the table is retained as
+review history.
 
 | Finding | Issue |
 | --- | --- |
@@ -108,13 +162,14 @@ findings are not treated as proof and no agent edited code during review.
 
 ### Accepted limitations (documented, not hidden)
 
-- The local dashboard/API has no authentication or CSRF protection; `--bind 0.0.0.0`
-  exposes it on every interface. This is now stated in README Status and limits.
-- Port allocation is best-effort and can race between separate processes.
+- Loopback has no required login by default; a management token is optional on
+  loopback and required for non-loopback binds. There is still no TLS; `--bind 0.0.0.0`
+  exposes the service on every interface. This is stated in README Status and limits.
+- Port allocation remains best-effort and is not an OS reservation; registry writes are
+  serialized by a lock file, but another process can bind a port after allocation.
 - `forward_auth` is configured only by editing `routes.json`, has no CLI flag, and
   protects proxied app routes only.
-- Windows/macOS binaries compile, but launcher/scaffold runtime depends on Unix tools
-  and is only tested on Linux.
+- Windows/macOS binaries compile, but launcher/scaffold runtime is only tested on Linux.
 - No release, tag, or deployment was published.
 
 ## What a human reviewer should check first
@@ -127,25 +182,26 @@ findings are not treated as proof and no agent edited code during review.
 4. `paths.go`, `testmain_test.go`, and the launcher/server tests — test isolation.
 5. `registry.go` — save-error rollback behavior.
 6. `.github/workflows/ci.yml`, `.github/workflows/release.yml`, and `go.mod`.
-7. `scripts/assign_launch_commands.py` — decide whether to keep, generalize, or
-   remove it before publishing.
+7. `demo/`, `SUPPLY_CHAIN.md`, and `COMPARISON.md` — demo artifacts, supply-chain
+   assessment, and size/dependency claims.
 
 ## Unresolved risks and unverified behavior
 
-- **Unauthenticated management API:** the dashboard and `/api/*` can change routes
-  and start/stop services. Do not expose DevProxy to an untrusted network. Tracked in
-  issue #4.
-- **Process cleanup safety:** a stale pidfile or an unrelated listener on the port can
-  be signaled/fused; concurrent `Wait` calls can race. Tracked in issue #1.
-- **Reaper and registry concurrency:** request/reaper races and cross-process
-  registry races remain. Tracked in issues #2 and #3.
+- **No TLS; loopback has no required login by default.** A token is required for
+  non-loopback binds and is supported via `--auth-token`/`DEVPROXY_AUTH_TOKEN`. Do not
+  expose DevProxy to an untrusted network without a firewall and a token/authenticating
+  proxy.
 - **Not runtime-tested:** Windows and macOS launcher behavior, live Podman/krun
-  containers, Tailscale Serve, Caddy, systemd, ufw, real forward-auth providers, and
-  browser/Mermaid rendering.
+  containers, Tailscale Serve, Caddy, systemd, ufw, and real forward-auth providers.
+  The browser demo and Mermaid preview were exercised on Linux only.
 - **Not run:** race detector, `staticcheck`, `govulncheck`, and any external security
   audit. Passing tests are not proof of security.
-- **No published release/tag:** `go install ...@latest` requires the module to be
+- **No signed release/SBOM yet:** the release workflow builds checksummed assets on
+  tags, but no release/tag exists and `go install ...@latest` requires the module to be
   public; the repository is currently private.
+- **Supply-chain gaps:** actions are pinned and checksums are generated, but release
+  signing, SBOM publication, and a `govulncheck` CI job remain future work (see
+  [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md)).
 
 ## AI-agent involvement
 
