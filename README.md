@@ -316,12 +316,12 @@ Deregister a route. This does not stop a running service; the port becomes reusa
 DevProxy is intended for **local development only**. It is not a hardened or audited remote proxy.
 
 - **No TLS; optional token auth.** Loopback has no login by default. The management API validates Host/Origin/content type and bounds bodies; `--auth-token`/`DEVPROXY_AUTH_TOKEN` enables bearer auth and is required for non-loopback binds. `--allowed-host` covers Tailscale/MagicDNS hosts. `--bind 0.0.0.0` exposes the service on every interface. Per-route `forward_auth` is configured only by editing `routes.json`, has no CLI flag, and protects proxied app routes only (not the dashboard or API).
-- **Tested on Linux.** The Go test suite and `go vet` run in CI on Linux; CI also cross-compiles the release matrix (Linux/macOS amd64+arm64, Windows amd64) and runs the Windows process-helper tests. The release workflow builds binaries and SHA-256 checksums on `v*` tags, but no release has been published yet and `go install` requires the module to be publicly reachable.
-- **Runtime is not tested on macOS or Windows.** Binaries compile for both, but `launch`, `stop`, and `init` assume shell/container tools (`bash`/`cmd`, `make`, Podman) and Windows does not support process-group control.
-- **Not tested:** live Podman/krun containers, Tailscale Serve, Caddy, systemd units, ufw rules, browser rendering, or real forward-auth providers.
+- **Tested in CI on Linux, macOS, and Windows.** Linux runs `gofmt`, `go vet`, the test suite, and the race detector; macOS and Windows run the test suite; the release matrix is cross-compiled for Linux/macOS amd64+arm64 and Windows amd64. Windows launcher shell tests are skipped because Windows launcher runtime support is incomplete (see issue #13). The release workflow builds binaries and SHA-256 checksums on `v*` tags, but no release has been published yet.
+- **Windows launcher limits.** `launch`, `stop`, and `init` still assume shell/container tools (`bash`/`cmd`, `make`, Podman), and Windows does not support process-group control.
+- **Not tested:** live Podman/krun containers, Tailscale Serve, Caddy, systemd units, ufw rules, real forward-auth providers, or browser rendering outside the recorded Linux demo.
 - **Port allocation is best-effort.** A free port is probed and released, not reserved by the OS; concurrent registry writes are serialized by a lock file, but another process can still bind the port after it is allocated.
 - **Optional dependencies:** `bash`/`cmd` and `git` for some features, `make` for generated scaffolds, Podman/krun for `init`, and network access for Mermaid diagrams loaded from jsDelivr. Tests use `bash` and `git` where applicable and skip those cases if the tools are absent.
-- **No release or tag has been published.** The repository remains private unless the maintainer changes that.
+- **No release or tag has been published.** The repository is public, but `go install ...@latest` and release downloads require a published release.
 
 ## License
 

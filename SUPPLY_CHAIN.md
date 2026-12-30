@@ -27,16 +27,17 @@ maturity, release signing, and maintainership matter too.
   `go list -m all` returns only `github.com/LiamDGray/devproxy`. The release artifact is a
   static `CGO_ENABLED=0` binary.
 - **Build/CI:** GitHub Actions are pinned to full commit SHAs. CI runs `go test ./...` and
-  `go vet ./...` on Linux, cross-builds the release targets, and runs Windows helper tests.
+  `go vet ./...` and the race detector on Linux, runs the test suite on macOS and Windows, and cross-builds the release targets.
   The release workflow builds each asset and publishes a per-asset SHA-256 checksum.
 - **Local tooling:** pre-commit secret scans (`detect-private-key`, `detect-secrets`) run
   on commit/push. They are developer-side checks, not a substitute for CI review.
+- **Static-analysis finding:** a local `govulncheck@v1.1.4` run with Go 1.23.2 found 57 reachable standard-library vulnerabilities; upgrading the Go toolchain is tracked in issue #8.
 - **Runtime inputs/features:** proxied applications, optional `forward_auth` services, the
   Mermaid CDN (`https://cdn.jsdelivr.net/...`), and optional external tools:
   `bash` or `cmd` for launch/stop commands, `make` and Podman/krun for generated
   scaffolds, and `git` for repository metadata.
 - **Release status:** no release or tag has been published yet. The repository remains
-  private. Release signing, SBOM publication, and a `govulncheck` CI job are not yet in
+  public. Release signing, SBOM publication, and a `govulncheck` CI job are not yet in
   place; these are explicit gaps.
 - **Demo tooling (not runtime):** `demo/install_tools.sh` installs pinned Python demo
   packages and Playwright Chromium under `.tools/`, downloads Go with SHA-256
@@ -62,7 +63,7 @@ maturity, release signing, and maintainership matter too.
 - No third-party Go modules in DevProxy; no runtime package download or plugin system.
 - GitHub Actions pinned to commit SHAs instead of moving tags.
 - Release assets get SHA-256 checksums.
-- CI runs tests, vet, cross-builds, and Windows helper tests.
+- CI runs tests on Linux, macOS, and Windows, vet and race detection on Linux, and cross-builds the release matrix.
 - Tests are hermetic: isolated `HOME`/`XDG_CONFIG_HOME`, local loopback only, no external
   network required for the Go suite.
 - Management API validates Host, Origin/Sec-Fetch-Site, and JSON Content-Type, bounds
