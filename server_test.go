@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestDashboardRender(t *testing.T) {
@@ -25,8 +25,8 @@ func TestDashboardRender(t *testing.T) {
 		t.Fatalf("failed to create registry: %v", err)
 	}
 
-	_ = reg.Register("perchance", 18080, "Perchance Studio", "/health")
-	_ = reg.Register("autolith", 18001, "Autolith Bridge", "/docs")
+	mustRegister(t, reg, "perchance", 18080, "Perchance Studio", "/health")
+	mustRegister(t, reg, "autolith", 18001, "Autolith Bridge", "/docs")
 
 	handler := NewProxyHandler(reg, 8000)
 
@@ -56,10 +56,11 @@ func TestDashboardRender(t *testing.T) {
 func TestDashboardAdaptiveURLsForTailscaleAndIP(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
-	_ = reg.Register("mychat", 18050, "Chat Service", "/health")
+	reg := mustNewRegistry(t, configPath)
+	mustRegister(t, reg, "mychat", 18050, "Chat Service", "/health")
 
 	handler := NewProxyHandler(reg, 8000)
+	handler.SetAllowedHosts([]string{"100.123.16.82", "p51.tailf00278.ts.net"})
 
 	// Case 1: Accessed via IP (e.g. phone at http://100.123.16.82:8000/)
 	reqIP := httptest.NewRequest("GET", "http://100.123.16.82:8000/", nil)
@@ -107,8 +108,8 @@ func TestTopLevelFolderReverseProxy(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
-	_ = reg.Register("my-service", upstreamPort, "My Service", "/health")
+	reg := mustNewRegistry(t, configPath)
+	mustRegister(t, reg, "my-service", upstreamPort, "My Service", "/health")
 
 	handler := NewProxyHandler(reg, 8000)
 
@@ -136,8 +137,8 @@ func TestTopLevelFolderReverseProxy(t *testing.T) {
 func TestSubdomainRedirectsToTopLevelFolder(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
-	_ = reg.Register("my-service", 18001, "My Service", "/health")
+	reg := mustNewRegistry(t, configPath)
+	mustRegister(t, reg, "my-service", 18001, "My Service", "/health")
 
 	handler := NewProxyHandler(reg, 8000)
 
@@ -168,10 +169,11 @@ func TestTailscaleAndHostPrefixRouting(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
-	_ = reg.Register("chat", upstreamPort, "Chat App", "/health")
+	reg := mustNewRegistry(t, configPath)
+	mustRegister(t, reg, "chat", upstreamPort, "Chat App", "/health")
 
 	handler := NewProxyHandler(reg, 8000)
+	handler.SetAllowedHosts([]string{"100.123.16.82", "p51.tailf00278.ts.net"})
 
 	// 1. Test folder routing via IP: e.g. http://100.123.16.82:8000/chat/message
 	req1 := httptest.NewRequest("GET", "http://100.123.16.82:8000/chat/message", nil)
@@ -220,8 +222,8 @@ func TestPathPrefixRedirectRewriting(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
-	_ = reg.Register("perchance", upstreamPort, "Perchance Studio", "/health")
+	reg := mustNewRegistry(t, configPath)
+	mustRegister(t, reg, "perchance", upstreamPort, "Perchance Studio", "/health")
 
 	handler := NewProxyHandler(reg, 8000)
 
@@ -243,17 +245,17 @@ func TestResolveRepoDirDepth2Fallback(t *testing.T) {
 
 	// Direct child
 	directApp := filepath.Join(tmpDir, "direct-app")
-	_ = os.MkdirAll(directApp, 0755)
+	mustMkdirAll(t, directApp)
 
 	// Nested depth-2 child under category
 	catDir := filepath.Join(tmpDir, "mcp")
 	nestedApp := filepath.Join(catDir, "nested-mcp")
-	_ = os.MkdirAll(nestedApp, 0755)
+	mustMkdirAll(t, nestedApp)
 
 	// Hidden dir (should be ignored)
 	hiddenCat := filepath.Join(tmpDir, ".hidden")
 	hiddenApp := filepath.Join(hiddenCat, "hidden-app")
-	_ = os.MkdirAll(hiddenApp, 0755)
+	mustMkdirAll(t, hiddenApp)
 
 	if got := resolveRepoDir(tmpDir, "direct-app"); got != directApp {
 		t.Errorf("expected direct app %q, got %q", directApp, got)
@@ -275,8 +277,8 @@ func TestResolveRepoDirDepth2Fallback(t *testing.T) {
 func TestRefererFallbackForUnprefixedAssets(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
-	_ = reg.Register("liamdgray", 18000, "Liam Site", "/health")
+	reg := mustNewRegistry(t, configPath)
+	mustRegister(t, reg, "liamdgray", 18000, "Liam Site", "/health")
 
 	handler := NewProxyHandler(reg, 8000)
 
@@ -338,8 +340,8 @@ func TestLiamdgrayAssetResolution(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
-	_ = reg.Register("liamdgray", upstreamPort, "Liam Site", "/health")
+	reg := mustNewRegistry(t, configPath)
+	mustRegister(t, reg, "liamdgray", upstreamPort, "Liam Site", "/health")
 
 	handler := NewProxyHandler(reg, 8000)
 
@@ -409,7 +411,7 @@ func TestLiamdgrayAssetResolution(t *testing.T) {
 func TestServiceNotFound(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
+	reg := mustNewRegistry(t, configPath)
 
 	handler := NewProxyHandler(reg, 8000)
 
@@ -434,7 +436,7 @@ func TestServiceNotFound(t *testing.T) {
 func TestAPIAllocEndpoint(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
+	reg := mustNewRegistry(t, configPath)
 
 	handler := NewProxyHandler(reg, 8000)
 
@@ -469,53 +471,47 @@ func TestAPIAllocEndpoint(t *testing.T) {
 }
 
 func TestAPILaunchAndStop(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
+	requireTool(t, "bash")
+	reg, err := NewRegistry(filepath.Join(t.TempDir(), "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	testPort := getFreeTestPort(t)
-	_ = reg.Upsert(RouteEntry{
-		Name:      "api-controlled-app",
-		Port:      testPort,
-		LaunchCmd: fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
+	ready := newReadyListener(t)
+	err = reg.Upsert(RouteEntry{
+		Name:       "api-controlled-app",
+		Port:       testPort,
+		HealthPath: "/",
+		LaunchCmd:  testHTTPServerCommand(t, testPort, ready.Addr().(*net.TCPAddr).Port),
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	handler := NewProxyHandler(reg, 8000)
+	t.Cleanup(func() { _ = handler.launcher.Stop("api-controlled-app") })
 
-	// 1. POST /api/routes/api-controlled-app/launch
 	reqLaunch := httptest.NewRequest("POST", "http://localhost:8000/api/routes/api-controlled-app/launch", nil)
+	reqLaunch.Header.Set("Content-Type", "application/json")
 	wLaunch := httptest.NewRecorder()
 	handler.ServeHTTP(wLaunch, reqLaunch)
 
 	if wLaunch.Result().StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 from launch, got %d", wLaunch.Result().StatusCode)
 	}
-
-	// Wait up to 3s for health
-	for i := 0; i < 30; i++ {
-		if checkServiceHealth(testPort, "/") {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	waitForHelperReady(t, ready)
 	if !checkServiceHealth(testPort, "/") {
 		t.Fatalf("service did not become healthy after API launch")
 	}
 
-	// 2. POST /api/routes/api-controlled-app/stop
 	reqStop := httptest.NewRequest("POST", "http://localhost:8000/api/routes/api-controlled-app/stop", nil)
+	reqStop.Header.Set("Content-Type", "application/json")
 	wStop := httptest.NewRecorder()
 	handler.ServeHTTP(wStop, reqStop)
 
 	if wStop.Result().StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 from stop, got %d", wStop.Result().StatusCode)
-	}
-
-	for i := 0; i < 30; i++ {
-		if !checkServiceHealth(testPort, "/") {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
 	}
 	if checkServiceHealth(testPort, "/") {
 		t.Errorf("service is still healthy after API stop")
@@ -523,21 +519,28 @@ func TestAPILaunchAndStop(t *testing.T) {
 }
 
 func TestOnDemandLaunchSplash(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, "routes.json")
-	reg, _ := NewRegistry(configPath)
+	requireTool(t, "bash")
+	reg, err := NewRegistry(filepath.Join(t.TempDir(), "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	testPort := getFreeTestPort(t)
-	_ = reg.Upsert(RouteEntry{
+	ready := newReadyListener(t)
+	err = reg.Upsert(RouteEntry{
 		Name:        "ondemand-app",
 		Port:        testPort,
 		Description: "Auto waking app",
-		LaunchCmd:   fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", testPort),
+		HealthPath:  "/",
+		LaunchCmd:   testHTTPServerCommand(t, testPort, ready.Addr().(*net.TCPAddr).Port),
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	handler := NewProxyHandler(reg, 8000)
+	t.Cleanup(func() { _ = handler.launcher.Stop("ondemand-app") })
 
-	// App is initially offline -> request should trigger launch and return splash screen
 	req := httptest.NewRequest("GET", "http://localhost:8000/ondemand-app", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
@@ -550,8 +553,14 @@ func TestOnDemandLaunchSplash(t *testing.T) {
 		t.Errorf("expected splash screen to contain 'Starting ondemand-app', got: %s", bodyStr)
 	}
 
-	// Clean up by stopping
-	_ = handler.launcher.Stop("ondemand-app")
+	waitForHelperReady(t, ready)
+	if !checkServiceHealth(testPort, "/") {
+		t.Fatalf("on-demand service failed to start on port %d", testPort)
+	}
+
+	if err := handler.launcher.Stop("ondemand-app"); err != nil {
+		t.Errorf("failed to stop on-demand service: %v", err)
+	}
 }
 
 func TestNoFrontendServiceRendersReadme(t *testing.T) {
@@ -563,13 +572,13 @@ func TestNoFrontendServiceRendersReadme(t *testing.T) {
 	}
 
 	appDir := filepath.Join(tmpDir, "procore-app")
-	_ = os.MkdirAll(appDir, 0755)
+	mustMkdirAll(t, appDir)
 	readmeContent := "# Procore Construction MCP Server\n\nFastMCP server for Claude Desktop.\n\n## Tools\n- `list_projects`\n- `list_rfis`\n"
-	_ = os.WriteFile(filepath.Join(appDir, "README.md"), []byte(readmeContent), 0644)
+	mustWriteFile(t, filepath.Join(appDir, "README.md"), []byte(readmeContent), 0644)
 
 	testPort := getFreeTestPort(t)
 
-	_ = reg.Upsert(RouteEntry{
+	mustUpsert(t, reg, RouteEntry{
 		Name:        "procore",
 		Port:        testPort,
 		Description: "Procore MCP Server",
@@ -610,8 +619,8 @@ func testRenderMarkdownWithMermaid(t *testing.T) {
 	if !strings.Contains(htmlOutput, `class="mermaid"`) {
 		t.Errorf("expected HTML to contain mermaid div, got: %s", htmlOutput)
 	}
-	if !strings.Contains(htmlOutput, "graph TD;\n    A-->B;") {
-		t.Errorf("expected HTML to contain mermaid code, got: %s", htmlOutput)
+	if !strings.Contains(htmlOutput, "graph TD;\n    A--&gt;B;") {
+		t.Errorf("expected HTML to contain escaped mermaid code, got: %s", htmlOutput)
 	}
 }
 
@@ -621,8 +630,8 @@ func TestRenderMarkdownWithMermaid(t *testing.T) {
 
 func TestDashboardContainsListViewAndSortableColumns(t *testing.T) {
 	regFile := filepath.Join(t.TempDir(), "routes.json")
-	reg, _ := NewRegistry(regFile)
-	_ = reg.Upsert(RouteEntry{
+	reg := mustNewRegistry(t, regFile)
+	mustUpsert(t, reg, RouteEntry{
 		Name:        "test-app",
 		Port:        18099,
 		Description: "A test application",
@@ -659,8 +668,8 @@ func TestDashboardContainsListViewAndSortableColumns(t *testing.T) {
 	}
 }
 
-
 func TestInspectRepoMetadata(t *testing.T) {
+	requireTool(t, "git")
 	// 1. Empty directory (none)
 	dirEmpty := t.TempDir()
 	metaEmpty := inspectRepoMetadata(dirEmpty, RouteEntry{Name: "empty", LaunchDir: dirEmpty})
@@ -670,7 +679,7 @@ func TestInspectRepoMetadata(t *testing.T) {
 
 	// 2. Only README.md
 	dirReadme := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dirReadme, "README.md"), []byte("# Hello"), 0644)
+	mustWriteFile(t, filepath.Join(dirReadme, "README.md"), []byte("# Hello"), 0644)
 	metaReadme := inspectRepoMetadata(dirReadme, RouteEntry{Name: "readme-only", LaunchDir: dirReadme, NoFrontend: true})
 	if metaReadme.Kind != "readme_only" {
 		t.Errorf("expected kind 'readme_only', got %s", metaReadme.Kind)
@@ -678,7 +687,7 @@ func TestInspectRepoMetadata(t *testing.T) {
 
 	// 3. MCP Server
 	dirMCP := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dirMCP, "server.mjs"), []byte("@modelcontextprotocol/sdk"), 0644)
+	mustWriteFile(t, filepath.Join(dirMCP, "server.mjs"), []byte("@modelcontextprotocol/sdk"), 0644)
 	metaMCP := inspectRepoMetadata(dirMCP, RouteEntry{Name: "my-mcp", Description: "Test MCP", LaunchDir: dirMCP, NoFrontend: true})
 	if metaMCP.Kind != "mcp" {
 		t.Errorf("expected kind 'mcp', got %s", metaMCP.Kind)
@@ -686,7 +695,7 @@ func TestInspectRepoMetadata(t *testing.T) {
 
 	// 4. Interactive demo
 	dirDemo := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dirDemo, "index.html"), []byte("<h1>Demo</h1>"), 0644)
+	mustWriteFile(t, filepath.Join(dirDemo, "index.html"), []byte("<h1>Demo</h1>"), 0644)
 	metaDemo := inspectRepoMetadata(dirDemo, RouteEntry{Name: "my-demo", LaunchDir: dirDemo})
 	if metaDemo.Kind != "interactive_demo" {
 		t.Errorf("expected kind 'interactive_demo', got %s", metaDemo.Kind)
@@ -701,8 +710,8 @@ func TestInspectRepoMetadata(t *testing.T) {
 	_ = exec.Command("git", "-C", gitRepo, "config", "user.email", "test@test.com").Run()
 	_ = exec.Command("git", "-C", gitRepo, "config", "user.name", "Tester").Run()
 	subDir := filepath.Join(gitRepo, "service")
-	_ = os.MkdirAll(subDir, 0755)
-	_ = os.WriteFile(filepath.Join(subDir, "file.txt"), []byte("content"), 0644)
+	mustMkdirAll(t, subDir)
+	mustWriteFile(t, filepath.Join(subDir, "file.txt"), []byte("content"), 0644)
 	_ = exec.Command("git", "-C", gitRepo, "add", ".").Run()
 	_ = exec.Command("git", "-C", gitRepo, "commit", "-m", "init").Run()
 
@@ -711,20 +720,37 @@ func TestInspectRepoMetadata(t *testing.T) {
 		t.Errorf("expected CommitCount > 0 for subdirectory of git repo, got %d", metaSub.CommitCount)
 	}
 
-	// 6. Empty dir fallback to ~/src/<Name>
-	homeDir, _ := os.UserHomeDir()
+	// 6. Empty dir fallback to $HOME/src/<Name>, isolated from the real user home
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	srcDir := filepath.Join(homeDir, "src", "chief-agent")
-	if fi, err := os.Stat(srcDir); err == nil && fi.IsDir() {
-		metaFallback := inspectRepoMetadata("", RouteEntry{Name: "chief-agent"})
-		if metaFallback.CommitCount == 0 {
-			t.Errorf("expected CommitCount > 0 for chief-agent fallback, got %d", metaFallback.CommitCount)
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatalf("failed to create fallback repo dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "file.txt"), []byte("content"), 0644); err != nil {
+		t.Fatalf("failed to write fallback repo file: %v", err)
+	}
+	for _, args := range [][]string{
+		{"git", "-C", srcDir, "init"},
+		{"git", "-C", srcDir, "config", "user.email", "test@test.com"},
+		{"git", "-C", srcDir, "config", "user.name", "Tester"},
+		{"git", "-C", srcDir, "add", "."},
+		{"git", "-C", srcDir, "commit", "-m", "init"},
+	} {
+		if err := exec.Command(args[0], args[1:]...).Run(); err != nil {
+			t.Fatalf("failed to prepare fallback repo (%v): %v", args, err)
 		}
+	}
+	metaFallback := inspectRepoMetadata("", RouteEntry{Name: "chief-agent"})
+	if metaFallback.CommitCount == 0 {
+		t.Errorf("expected CommitCount > 0 for chief-agent fallback, got %d", metaFallback.CommitCount)
 	}
 
 	// 7. Headless server with code, launch command, and README (NoFrontend: true -> readme_only)
 	dirHeadless := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dirHeadless, "README.md"), []byte("# Headless Server\n\nDocs"), 0644)
-	_ = os.WriteFile(filepath.Join(dirHeadless, "requirements.txt"), []byte("fastapi\nuvicorn\n"), 0644)
+	mustWriteFile(t, filepath.Join(dirHeadless, "README.md"), []byte("# Headless Server\n\nDocs"), 0644)
+	mustWriteFile(t, filepath.Join(dirHeadless, "requirements.txt"), []byte("fastapi\nuvicorn\n"), 0644)
 	metaHeadless := inspectRepoMetadata(dirHeadless, RouteEntry{
 		Name:        "headless-app",
 		Description: "Headless backend service",
@@ -819,8 +845,3 @@ func TestForwardAuthMiddleware(t *testing.T) {
 		t.Errorf("expected backend response, got %s", w.Body.String())
 	}
 }
-
-
-
-
-

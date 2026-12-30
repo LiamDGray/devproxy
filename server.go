@@ -1,11 +1,14 @@
 package main
 
 import (
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"html/template"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -22,11 +25,39 @@ import (
 )
 
 type ProxyHandler struct {
-	reg        *Registry
-	listenPort int
-	proxies    map[int]*httputil.ReverseProxy
-	proxiesMu  sync.RWMutex
-	launcher   *Launcher
+	reg          *Registry
+	listenPort   int
+	proxies      map[int]*httputil.ReverseProxy
+	proxiesMu    sync.RWMutex
+	launcher     *Launcher
+	authToken    string
+	allowedHosts []string
+}
+
+const maxAPIRequestBody = 64 << 10
+
+func (h *ProxyHandler) SetAuthToken(token string) {
+	h.authToken = token
+}
+
+func (h *ProxyHandler) SetAllowedHosts(hosts []string) {
+	h.allowedHosts = append([]string(nil), hosts...)
+}
+
+func isLoopbackBind(bind string) bool {
+	bind = strings.TrimSpace(bind)
+	if bind == "" {
+		return false
+	}
+	if strings.EqualFold(bind, "localhost") {
+		return true
+	}
+	if host, _, err := net.SplitHostPort(bind); err == nil {
+		bind = host
+	}
+	bind = strings.Trim(bind, "[]")
+	ip := net.ParseIP(bind)
+	return ip != nil && ip.IsLoopback()
 }
 
 func NewProxyHandler(reg *Registry, listenPort int) *ProxyHandler {
@@ -58,7 +89,17 @@ func (h *ProxyHandler) getReverseProxy(targetPort int) *httputil.ReverseProxy {
 			pr.SetURL(targetURL)
 			pr.SetXForwarded()
 			pr.Out.Host = pr.In.Host
-			pr.Out.Header.Set("X-Forwarded-Proto", "http")
+			for _, header := range []string{
+				"Forwarded", "X-Real-IP", "X-Forwarded-Port",
+				"X-Forwarded-Prefix", "CF-Connecting-IP", "True-Client-IP",
+			} {
+				pr.Out.Header.Del(header)
+			}
+			proto := "http"
+			if pr.In.TLS != nil {
+				proto = "https"
+			}
+			pr.Out.Header.Set("X-Forwarded-Proto", proto)
 		},
 	}
 
@@ -81,6 +122,10 @@ func (h *ProxyHandler) getReverseProxy(targetPort int) *httputil.ReverseProxy {
 type redirectRewriter struct {
 	http.ResponseWriter
 	prefix string
+}
+
+func (rw *redirectRewriter) Unwrap() http.ResponseWriter {
+	return rw.ResponseWriter
 }
 
 func (rw *redirectRewriter) WriteHeader(statusCode int) {
@@ -133,22 +178,25 @@ func (h *ProxyHandler) extractAppFromReferer(r *http.Request) (*RouteEntry, stri
 	return nil, ""
 }
 
+var serviceHealthClient = &http.Client{Timeout: 300 * time.Millisecond}
+
 func checkServiceHealth(port int, healthPath string) bool {
+	return checkServiceHealthWithClient(serviceHealthClient, port, healthPath)
+}
+
+func checkServiceHealthWithClient(client *http.Client, port int, healthPath string) bool {
 	if healthPath == "" {
 		healthPath = "/"
 	}
 	if !strings.HasPrefix(healthPath, "/") {
 		healthPath = "/" + healthPath
 	}
-
-	client := http.Client{
-		Timeout: 300 * time.Millisecond,
-	}
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, healthPath))
 	if err != nil {
 		return false
 	}
 	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	return resp.StatusCode >= 200 && resp.StatusCode < 400
 }
 
@@ -182,10 +230,9 @@ func (h *ProxyHandler) executeForwardAuth(w http.ResponseWriter, r *http.Request
 		authReq.Header.Set("X-Original-Token", token)
 	}
 
-	// Propagate caller and upstream auth headers
+	// Propagate caller and upstream auth headers, but never trust the client's
+	// own forwarding headers: derive X-Forwarded-For from the peer address.
 	headersToForward := []string{
-		"CF-Connecting-IP",
-		"X-Forwarded-For",
 		"X-Worker-Secret",
 		"Cf-Access-Jwt-Assertion",
 		"X-Admin-Key",
@@ -197,9 +244,17 @@ func (h *ProxyHandler) executeForwardAuth(w http.ResponseWriter, r *http.Request
 			authReq.Header.Set(hdr, val)
 		}
 	}
+	peerIP, _, splitErr := net.SplitHostPort(r.RemoteAddr)
+	if splitErr != nil {
+		peerIP = r.RemoteAddr
+	}
+	authReq.Header.Set("X-Forwarded-For", peerIP)
 
 	client := http.Client{
 		Timeout: 5 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 	resp, err := client.Do(authReq)
 	if err != nil {
@@ -223,10 +278,135 @@ func (h *ProxyHandler) executeForwardAuth(w http.ResponseWriter, r *http.Request
 	return false
 }
 
+func (h *ProxyHandler) isAllowedHost(hostHeader string) bool {
+	host := strings.TrimSpace(hostHeader)
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return false
+	}
+	lower := strings.ToLower(host)
+	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	for _, allowed := range h.allowedHosts {
+		if strings.EqualFold(host, strings.Trim(strings.TrimSpace(allowed), "[]")) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *ProxyHandler) validToken(r *http.Request) bool {
+	if h.authToken == "" {
+		return true
+	}
+	var candidates []string
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
+		candidates = append(candidates, strings.TrimSpace(auth[7:]))
+	}
+	if v := r.Header.Get("X-DevProxy-Token"); v != "" {
+		candidates = append(candidates, v)
+	}
+	if v := r.URL.Query().Get("token"); v != "" {
+		candidates = append(candidates, v)
+	}
+	if cookie, err := r.Cookie("devproxy_admin_token"); err == nil {
+		candidates = append(candidates, cookie.Value)
+	}
+	for _, candidate := range candidates {
+		if len(candidate) == len(h.authToken) &&
+			subtle.ConstantTimeCompare([]byte(candidate), []byte(h.authToken)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *ProxyHandler) requireAuthorization(w http.ResponseWriter, r *http.Request) bool {
+	if h.authToken == "" || h.validToken(r) {
+		if h.authToken != "" && r.URL.Query().Get("token") == h.authToken {
+			http.SetCookie(w, &http.Cookie{
+				Name:     "devproxy_admin_token",
+				Value:    h.authToken,
+				Path:     "/",
+				HttpOnly: true,
+				SameSite: http.SameSiteStrictMode,
+				Secure:   r.TLS != nil,
+			})
+		}
+		return true
+	}
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	return false
+}
+
+func isManagementPath(path string) bool {
+	return path == "" || path == "/" || path == "/api" || strings.HasPrefix(path, "/api/")
+}
+
+func (h *ProxyHandler) validateStateChanging(w http.ResponseWriter, r *http.Request) bool {
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		return true
+	}
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "application/json") {
+		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		http.Error(w, "cross-site request rejected", http.StatusForbidden)
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+			http.Error(w, "cross-origin request rejected", http.StatusForbidden)
+			return false
+		}
+	}
+	return true
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst interface{}) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAPIRequestBody)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		}
+		return false
+	}
+	return true
+}
+
 func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+
+	authenticated := false
+	if isManagementPath(r.URL.Path) && h.authToken != "" {
+		if !h.requireAuthorization(w, r) {
+			return
+		}
+		authenticated = true
+	} else if h.authToken != "" && h.validToken(r) {
+		authenticated = true
+	}
+	if !authenticated && !h.isAllowedHost(r.Host) {
+		http.Error(w, "host not allowed", http.StatusForbidden)
+		return
+	}
 
 	origURI := r.URL.RequestURI()
 	if origURI == "" {
@@ -310,9 +490,16 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if !checkServiceHealth(entry.Port, entry.HealthPath) {
 		if entry.LaunchCmd != "" {
-			_ = h.launcher.Launch(entry.Name)
+			launchErr := h.launcher.Launch(entry.Name)
+			if launchErr != nil {
+				log.Printf("devproxy: launch %s failed: %v", entry.Name, launchErr)
+			}
 			if isAPIRequest(r) {
 				const retryAfterSec = 20
+				message := fmt.Sprintf("Service %s is starting; retry after %d seconds.", entry.Name, retryAfterSec)
+				if launchErr != nil {
+					message = fmt.Sprintf("Failed to launch %s: %v", entry.Name, launchErr)
+				}
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				w.Header().Set("Retry-After", strconv.Itoa(retryAfterSec))
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -320,7 +507,7 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					"status":      "starting",
 					"service":     entry.Name,
 					"retry_after": retryAfterSec,
-					"error":       fmt.Sprintf("Service %s is starting; retry after %d seconds.", entry.Name, retryAfterSec),
+					"error":       message,
 				})
 				return
 			}
@@ -338,7 +525,23 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 
+type apiRouteStatus struct {
+	Name           string    `json:"name"`
+	Port           int       `json:"port"`
+	Description    string    `json:"description,omitempty"`
+	HealthPath     string    `json:"health_path,omitempty"`
+	IdleTimeoutSec int       `json:"idle_timeout_sec,omitempty"`
+	NoFrontend     bool      `json:"no_frontend,omitempty"`
+	URL            string    `json:"url"`
+	Healthy        bool      `json:"healthy"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
 func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
+	if !h.validateStateChanging(w, r) {
+		return
+	}
 	switch {
 	case r.URL.Path == "/api/alloc" && r.Method == http.MethodPost:
 		var req struct {
@@ -346,8 +549,7 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 			Description string `json:"description"`
 			HealthPath  string `json:"health_path"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &req) {
 			return
 		}
 		entry, err := h.reg.Allocate(req.Name, req.Description, req.HealthPath)
@@ -371,8 +573,7 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 			Description string `json:"description"`
 			HealthPath  string `json:"health_path"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &req) {
 			return
 		}
 		if err := h.reg.Register(req.Name, req.Port, req.Description, req.HealthPath); err != nil {
@@ -387,17 +588,19 @@ func (h *ProxyHandler) handleAPI(w http.ResponseWriter, r *http.Request) {
 		sort.Slice(routes, func(i, j int) bool {
 			return routes[i].Name < routes[j].Name
 		})
-		type RouteStatus struct {
-			RouteEntry
-			URL     string `json:"url"`
-			Healthy bool   `json:"healthy"`
-		}
-		var out []RouteStatus
+		var out []apiRouteStatus
 		for _, entry := range routes {
-			out = append(out, RouteStatus{
-				RouteEntry: entry,
-				URL:        fmt.Sprintf("http://localhost:%d/%s", h.listenPort, entry.Name),
-				Healthy:    checkServiceHealth(entry.Port, entry.HealthPath),
+			out = append(out, apiRouteStatus{
+				Name:           entry.Name,
+				Port:           entry.Port,
+				Description:    entry.Description,
+				HealthPath:     entry.HealthPath,
+				IdleTimeoutSec: entry.IdleTimeoutSec,
+				NoFrontend:     entry.NoFrontend,
+				URL:            fmt.Sprintf("http://localhost:%d/%s", h.listenPort, entry.Name),
+				Healthy:        checkServiceHealth(entry.Port, entry.HealthPath),
+				CreatedAt:      entry.CreatedAt,
+				UpdatedAt:      entry.UpdatedAt,
 			})
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -467,6 +670,17 @@ func (h *ProxyHandler) serveSplash(w http.ResponseWriter, entry RouteEntry) {
 	})
 }
 
+func readRegularFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file: %s", path)
+	}
+	return os.ReadFile(path)
+}
+
 func (h *ProxyHandler) serveReadmeDocs(w http.ResponseWriter, entry RouteEntry) {
 	readmeContent := ""
 	readmeFound := false
@@ -480,7 +694,7 @@ func (h *ProxyHandler) serveReadmeDocs(w http.ResponseWriter, entry RouteEntry) 
 			filepath.Join(entry.LaunchDir, "README"),
 		}
 		for _, c := range candidates {
-			if data, err := os.ReadFile(c); err == nil && len(data) > 0 {
+			if data, err := readRegularFile(c); err == nil && len(data) > 0 {
 				readmeContent = string(data)
 				readmeFound = true
 				break
@@ -509,6 +723,26 @@ func (h *ProxyHandler) serveReadmeDocs(w http.ResponseWriter, entry RouteEntry) 
 	})
 }
 
+func isSafeMarkdownURL(raw string) bool {
+	raw = strings.TrimSpace(html.UnescapeString(raw))
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "" {
+		return true
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "mailto":
+		return true
+	default:
+		return false
+	}
+}
+
 func renderMarkdownToHTML(input string) template.HTML {
 	lines := strings.Split(input, "\n")
 	var out strings.Builder
@@ -531,8 +765,20 @@ func renderMarkdownToHTML(input string) template.HTML {
 
 	formatInline := func(s string) string {
 		s = html.EscapeString(s)
-		s = reImage.ReplaceAllString(s, `<img src="$2" alt="$1" style="max-width:100%;border-radius:6px;margin:0.5rem 0;" />`)
-		s = reLink.ReplaceAllString(s, `<a href="$2" target="_blank" style="color:#818cf8;text-decoration:underline;">$1</a>`)
+		s = reImage.ReplaceAllStringFunc(s, func(match string) string {
+			parts := reImage.FindStringSubmatch(match)
+			if len(parts) != 3 || !isSafeMarkdownURL(parts[2]) {
+				return match
+			}
+			return fmt.Sprintf(`<img src="%s" alt="%s" style="max-width:100%%;border-radius:6px;margin:0.5rem 0;" />`, parts[2], parts[1])
+		})
+		s = reLink.ReplaceAllStringFunc(s, func(match string) string {
+			parts := reLink.FindStringSubmatch(match)
+			if len(parts) != 3 || !isSafeMarkdownURL(parts[2]) {
+				return match
+			}
+			return fmt.Sprintf(`<a href="%s" target="_blank" style="color:#818cf8;text-decoration:underline;">%s</a>`, parts[2], parts[1])
+		})
 		s = reCode.ReplaceAllString(s, `<code style="background:#1e293b;padding:0.2rem 0.4rem;border-radius:4px;color:#f43f5e;font-size:0.9em;">$1</code>`)
 		s = reBold.ReplaceAllString(s, `<strong>$1</strong>`)
 		s = reItalic.ReplaceAllString(s, `<em>$1</em>`)
@@ -570,7 +816,7 @@ func renderMarkdownToHTML(input string) template.HTML {
 
 		if inCode {
 			if isMermaid {
-				out.WriteString(line)
+				out.WriteString(html.EscapeString(line))
 				out.WriteString("\n")
 			} else {
 				out.WriteString(html.EscapeString(line))
@@ -656,11 +902,6 @@ type RepoMetadata struct {
 	CommitCount  int
 }
 
-var (
-	repoMetaCacheMu sync.RWMutex
-	repoMetaCache   = make(map[string]RepoMetadata)
-)
-
 func resolveRepoDir(baseSrc, name string) string {
 	if baseSrc == "" || name == "" {
 		return ""
@@ -691,13 +932,6 @@ func inspectRepoMetadata(dir string, entry RouteEntry) RepoMetadata {
 				dir = found
 			}
 		}
-	}
-
-	repoMetaCacheMu.RLock()
-	cached, ok := repoMetaCache[dir]
-	repoMetaCacheMu.RUnlock()
-	if ok && dir != "" {
-		return cached
 	}
 
 	meta := RepoMetadata{
@@ -808,10 +1042,6 @@ func inspectRepoMetadata(dir string, entry RouteEntry) RepoMetadata {
 			}
 		}
 	}
-
-	repoMetaCacheMu.Lock()
-	repoMetaCache[dir] = meta
-	repoMetaCacheMu.Unlock()
 
 	return meta
 }
@@ -1377,7 +1607,7 @@ const dashboardHTML = `<!DOCTYPE html>
       btn.disabled = true;
       btn.innerText = "Launching...";
       try {
-        const res = await fetch('/api/routes/' + encodeURIComponent(name) + '/launch', { method: 'POST' });
+        const res = await fetch('/api/routes/' + encodeURIComponent(name) + '/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
         if (!res.ok) throw new Error(await res.text());
         pollHealth(name, btn);
       } catch (err) {
@@ -1391,7 +1621,7 @@ const dashboardHTML = `<!DOCTYPE html>
       btn.disabled = true;
       btn.innerText = "Stopping...";
       try {
-        const res = await fetch('/api/routes/' + encodeURIComponent(name) + '/stop', { method: 'POST' });
+        const res = await fetch('/api/routes/' + encodeURIComponent(name) + '/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
         if (!res.ok) throw new Error(await res.text());
         setTimeout(() => window.location.reload(), 1200);
       } catch (err) {
@@ -1648,5 +1878,3 @@ const readmeHTML = `<!DOCTYPE html>
   </script>
 </body>
 </html>`
-
-

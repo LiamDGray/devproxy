@@ -145,13 +145,14 @@ func TestUpsertWithLaunchConfig(t *testing.T) {
 		t.Fatalf("failed to create registry: %v", err)
 	}
 
+	launchDir := filepath.Join(t.TempDir(), "SillyTavern")
 	err = reg.Upsert(RouteEntry{
 		Name:        "sillytavern",
 		Port:        18012,
 		Description: "SillyTavern LLM UI",
 		HealthPath:  "/",
 		LaunchCmd:   "node server.js",
-		LaunchDir:   "/home/liam/src/SillyTavern",
+		LaunchDir:   launchDir,
 		StopCmd:     "pkill -f 'node server.js'",
 	})
 	if err != nil {
@@ -165,8 +166,8 @@ func TestUpsertWithLaunchConfig(t *testing.T) {
 	if entry.LaunchCmd != "node server.js" {
 		t.Errorf("expected LaunchCmd 'node server.js', got %q", entry.LaunchCmd)
 	}
-	if entry.LaunchDir != "/home/liam/src/SillyTavern" {
-		t.Errorf("expected LaunchDir '/home/liam/src/SillyTavern', got %q", entry.LaunchDir)
+	if entry.LaunchDir != launchDir {
+		t.Errorf("expected LaunchDir %q, got %q", launchDir, entry.LaunchDir)
 	}
 	if entry.StopCmd != "pkill -f 'node server.js'" {
 		t.Errorf("expected StopCmd 'pkill -f 'node server.js'', got %q", entry.StopCmd)
@@ -181,9 +182,7 @@ func TestUpsertWithLaunchConfig(t *testing.T) {
 	if !found {
 		t.Fatalf("expected sillytavern after reload")
 	}
-	if loaded.LaunchCmd != "node server.js" || loaded.LaunchDir != "/home/liam/src/SillyTavern" {
+	if loaded.LaunchCmd != "node server.js" || loaded.LaunchDir != launchDir {
 		t.Errorf("loaded entry mismatch: %+v", loaded)
 	}
 }
-
-

@@ -2,7 +2,7 @@
 
 > **Lightweight local reverse proxy, port allocator, and service coordinator for multi-project development and AI coding agents.**
 
-DevProxy eliminates local port collision nightmares (`EADDRINUSE`) when developing dozens of projects, spinning up microservices, or running autonomous AI coding agents in parallel.
+DevProxy reduces local port-collision problems (`EADDRINUSE`) when developing multiple projects, spinning up microservices, or running AI coding agents in parallel.
 
 ```mermaid
 flowchart TD
@@ -18,25 +18,67 @@ flowchart TD
 
 ## Why DevProxy?
 
-* **Port Range Coordination (`18000–18999`)**: Deterministically isolates and reserves ports for local services. No more guessing which app is hogging `3000`, `8080`, or `5000`.
+* **Port Range Coordination (`18000–18999`)**: Allocates ports from a fixed range by scanning the registry and probing for a free port. Allocation is best-effort, not an OS reservation.
 * **Top-Level Folder Routing**: Access any registered app directly via `http://localhost:8000/<app-name>/`. Proxied apps appear under top-level folders with automatic path forwarding and redirect rewriting, eliminating fragile subdomain and DNS setup.
-* **Agent-Friendly CLI**: Designed specifically for CI/CD and AI agent tools (Claude Code, Antigravity, Cursor, Aider). Agents allocate their own isolated ports programmatically.
-* **Headless Service Previews**: Flag backend or CLI tools with `--no-frontend`; visiting their folder renders their `README.md` styled with a dark theme and native Mermaid diagram support.
+* **Scriptable CLI**: Usable from scripts, CI, and AI coding agents (for example Claude Code, Cursor, or Aider). Agents can allocate and query ports programmatically.
+* **Headless Service Previews**: Flag backend or CLI tools with `--no-frontend`; visiting their folder renders their `README.md` styled with a dark theme. Mermaid diagrams load from jsDelivr, so rendering them needs network access.
 * **On-Demand Lifecycle Launcher**: Launch Podman/Docker containers or background servers on demand when their endpoint is requested.
-* **Zero Runtime Dependencies**: Written in Go with `CGO_ENABLED=0`—a single static binary with no external runtimes required.
+* **Single static binary**: Written in Go with `CGO_ENABLED=0`. Optional launcher and scaffold features invoke `bash`/`cmd`, `git`, `make`, and Podman/krun.
 
 ---
+
+## Comparison with comparable tools
+
+DevProxy is not a general-purpose production reverse proxy. It combines local path-prefix routing, a best-effort port allocator, and on-demand service launch. This is a quick orientation; the full feature matrix (including size, dependency counts, supply-chain risk, forward auth, load balancing, TCP/UDP, health checks, plugins, and sources) is in [COMPARISON.md](./COMPARISON.md), with the assessment in [SUPPLY_CHAIN.md](./SUPPLY_CHAIN.md). Last checked **2026-12-30**; `Yes` means documented built-in/core behavior, and `No` means no built-in behavior was found in the checked docs.
+
+| | DevProxy | Portless | Caddy | Traefik Proxy | Nginx (OSS) | Nginx Proxy Manager | Zoraxy |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Focus | Local dev proxy + port allocator + launcher | Stable named local URLs + port assignment | General HTTP server/proxy | Dynamic application proxy | Web server/proxy/load balancer | Nginx proxy GUI | Self-hosted proxy GUI |
+| Route naming | Path `/<app>/` | Hostname `*.localhost` | Host/path rules | Host/path rules + discovery | Host/path rules | Domain/stream entries | Host/virtual directories |
+| Port allocation | Yes (`18000–18999`, best-effort) | Yes (per dev server) | No | No | No | No | No |
+| App launch / idle stop | Yes / yes (optional) | Starts wrapped command / no app idle stop (proxy `--idle-exit`) | No / no | No / no | No / no | No / no | No / no |
+| Dashboard / management | Built-in dashboard + token-optional API | CLI/SDK/MCP; no built-in dashboard | Admin API; no built-in GUI | Dashboard + API | Config files + reload; no OSS GUI | Web GUI | Web GUI |
+| Agent tooling | CLI/JSON; no MCP/SDK | Skill + MCP server + SDK | None specific | None specific | None specific | None specific | None specific |
+| TLS / automatic HTTPS | No (front it with Tailscale Serve/Caddy) | Yes (local CA, port 443) | Yes (automatic) | Yes | Yes (manual config) | Yes | Yes |
+| Install size / runtime deps | **8.2 MB / 0 Go modules** | 1.1 MB / 0 npm runtime deps | 18.0 MB / 167 modules | 60.3 MB / 411 modules | 63.7 MB image / 3 system libs | 494.5 MB image / 50 npm deps | 113.5 MB / 226 modules |
+| Supply-chain risk | **Low** (stdlib-only binary; release gaps) | Low–medium | Medium | Medium–high | Medium | High | Medium–high |
+| License | MIT | Apache-2.0 | Apache-2.0 | MIT | BSD-2-Clause | MIT | AGPL |
+
+---
+
+## Demo
+
+[![DevProxy demo poster](demo/devproxy-demo-poster.png)](demo/devproxy-demo.mp4)
+
+[Watch the 66-second narrated demo](demo/devproxy-demo.mp4) — dashboard, headless README
+preview, on-demand app launch, and stop. The recording script and sample app are in
+[demo/README.md](demo/README.md); `./demo/install_tools.sh --run` installs any missing
+Go/Python/ffmpeg/Playwright/edge-tts tooling into `.tools/` and records again.
+
+---
+
+## Quality checks
+
+[ANALYSIS.md](ANALYSIS.md) records the current static, dynamic, coverage, fuzz, and
+benchmark results. Run the repeatable checks with `./scripts/analyze.sh` (add `--bench`,
+`--fuzz`, or `--race` for the heavier passes). The analysis is a development signal, not
+a security audit.
 
 ## Quickstart
 
 ### 1. Installation
 
-**Download pre-built binary:**
-Download the binary for your platform (Linux, macOS, Windows) from the [Releases](https://github.com/liamg/devproxy/releases) page.
+**Download a pre-built binary (when a release exists):**
+Download the binary for your platform (Linux, macOS, Windows) from the [Releases](https://github.com/LiamDGray/devproxy/releases) page. No release has been published yet; the release workflow builds binaries on `v*` tags.
 
-**Or install via Go:**
+**Or install via Go (when the module is publicly reachable):**
 ```bash
-go install github.com/liamg/devproxy@latest
+go install github.com/LiamDGray/devproxy@latest
+```
+
+**Or build from this checkout:**
+```bash
+go build -o devproxy .
 ```
 
 ### 2. Start the Daemon
@@ -76,7 +118,7 @@ All applications under development must use `devproxy` to prevent port collision
    ```bash
    PORT=$(devproxy alloc <app-name> --desc "Short description" --health "/health")
    ```
-   This reserves an available port in `18000-18999` and routes `http://localhost:8000/<app-name>/` -> `127.0.0.1:$PORT`.
+   This allocates an available port in `18000-18999` (best effort) and routes `http://localhost:8000/<app-name>/` -> `127.0.0.1:$PORT`.
 3. **Configure your server/container** to listen on `127.0.0.1:$PORT` (or pass `-p $PORT:$PORT` / `-e PORT=$PORT`).
 4. **Inspect existing routes**:
    - Web Dashboard: `http://localhost:8000`
@@ -87,7 +129,7 @@ All applications under development must use `devproxy` to prevent port collision
 
 ## Architecture & Security: Should you put Caddy in front?
 
-DevProxy is designed to run securely out-of-the-box on your local machine by binding **strictly to `127.0.0.1`**.
+DevProxy binds to `127.0.0.1` by default and is intended for local development. It has **no TLS**. On loopback no login is required by default, but the management API validates `Host`, `Origin`/`Sec-Fetch-Site`, and JSON `Content-Type`, and bounds request bodies. Set `--auth-token` (or `DEVPROXY_AUTH_TOKEN`) to require a bearer token; a token is **required** for any non-loopback `--bind`. `--allowed-host` adds Tailscale/MagicDNS or other hostnames to the Host allowlist. The dashboard and `/api/*` endpoints can allocate/register/remove routes and start/stop services; anyone who can reach the listener can call them unless a token is set. `--bind 0.0.0.0` listens on every interface, not only Tailscale. If you expose it beyond loopback, use a host firewall, an auth token, and preferably bind the Tailscale address or put an authenticating reverse proxy in front. Do not treat loopback as an authorization boundary: other browsers and processes on the same machine can reach it.
 
 ### When to use standalone DevProxy
 * For local-only development on your laptop/workstation.
@@ -97,14 +139,17 @@ DevProxy is designed to run securely out-of-the-box on your local machine by bin
 Because apps are served under top-level folders on a single host/port, you can expose DevProxy across your entire Tailnet with automatic HTTPS using `tailscale serve` alone:
 
 ```bash
+devproxy serve --bind 127.0.0.1 --port 8000 --allowed-host <your-node>.ts.net
 tailscale serve --bg 8000
 ```
+
+`--allowed-host` is needed because Tailscale Serve preserves the `Host: <your-node>.ts.net` header. Alternatively, run with `--auth-token` and authenticate to the dashboard/API.
 
 This immediately exposes:
 * **Dashboard**: `https://<your-node>.ts.net/`
 * **Proxied Apps**: `https://<your-node>.ts.net/<app-name>/`
 
-All links, health checks, and relative assets work out of the box with zero Caddy configuration.
+The dashboard's own links work through the path prefix. Proxied apps must tolerate being served under a path prefix; apps that emit root-absolute URLs may need configuration.
 
 ### Reaching DevProxy from a Tailnet device
 
@@ -114,7 +159,7 @@ Port 8000 is reachable directly over the tailnet. `tailscale serve` is optional,
 | --- | --- | --- |
 | 80 | nothing (closed by default) | — |
 | 443 (HTTPS) | `tailscale serve` → `127.0.0.1:8000` | `https://<your-node>.ts.net/` |
-| 8000 (HTTP) | `devproxy serve --bind 0.0.0.0` | `http://<your-node>.ts.net:8000/` or `http://100.x.y.z:8000/` |
+| 8000 (HTTP) | `devproxy serve --bind 0.0.0.0 --auth-token TOKEN` | `http://<your-node>.ts.net:8000/` or `http://100.x.y.z:8000/` |
 
 `ts.net` is not on the HSTS preload list, so plain HTTP on port 8000 is not upgraded to HTTPS by the browser. Only port 80 would be unusable, because nothing listens there.
 
@@ -122,7 +167,7 @@ Port 8000 is reachable directly over the tailnet. `tailscale serve` is optional,
 
 Direct access on port 8000 needs both of these:
 
-1. **Bind beyond loopback** — `devproxy serve --bind 0.0.0.0 --port 8000`. The default `--bind 127.0.0.1` intentionally keeps DevProxy local, and then only the `tailscale serve` URL works.
+1. **Bind beyond loopback** — `devproxy serve --bind 0.0.0.0 --port 8000 --auth-token TOKEN`. The default `--bind 127.0.0.1` intentionally keeps DevProxy local, and then only the `tailscale serve` URL works.
 2. **Admit the Tailscale interface in the host firewall** — `sudo ufw allow in on tailscale0`. A default-deny `ufw` silently drops tailnet ingress to every port, 443 included, while `curl` against your own `100.x` address still succeeds because that traffic travels over loopback.
 
 #### If the tailnet IP works but the `*.ts.net` name does not
@@ -145,7 +190,7 @@ MagicDNS publishes only an `A` record for the node, so a name that resolves work
 
 ### When to front with Caddy
 If you want:
-1. Standard local port 80/443 access without sudo (`https://localhost/<app>/` or custom LAN domain).
+1. Standard local port 80/443 access (requires permission to bind privileged ports or the relevant capability; `https://localhost/<app>/` or a custom LAN domain).
 2. Local self-signed CA / mkcert TLS certificates outside of Tailscale.
 
 Here is a 5-line `Caddyfile` to pair Caddy with DevProxy:
@@ -171,7 +216,7 @@ To run DevProxy as a persistent background user daemon on Linux:
 2. Copy [`devproxy.service`](./devproxy.service) or create `~/.config/systemd/user/devproxy.service`:
    ```ini
    [Unit]
-   Description=DevProxy Local Development Reverse Proxy
+   Description=DevProxy Local Development Reverse Proxy & Port Allocator
    After=network.target
 
    [Service]
@@ -184,6 +229,8 @@ To run DevProxy as a persistent background user daemon on Linux:
    [Install]
    WantedBy=default.target
    ```
+
+   This assumes `go install` placed the binary at `~/go/bin/devproxy`; adjust `ExecStart` if your binary is elsewhere. For the service to survive logout, enable lingering with `loginctl enable-linger`.
 
 3. Enable and start:
    ```bash
@@ -202,12 +249,14 @@ To run DevProxy as a persistent background user daemon on Linux:
 
 ### `devproxy serve`
 Run the HTTP reverse proxy and dashboard.
-* `--bind string`: Interface to bind (default: `127.0.0.1`).
+* `--bind string`: Interface to bind (default: `127.0.0.1`). Non-loopback binds require an auth token.
 * `--port int`: Listening port (default: `8000`).
-* `--config string`: Custom path to `routes.json` (default: `~/.config/devproxy/routes.json`).
+* `--config string`: Custom path to `routes.json` (default: `~/.config/devproxy/routes.json`, or `$XDG_CONFIG_HOME/devproxy/routes.json` when `XDG_CONFIG_HOME` is set to an absolute path).
+* `--auth-token string`: Bearer token for the dashboard and `/api/*` (or set `DEVPROXY_AUTH_TOKEN`). Required when binding non-loopback.
+* `--allowed-host string`: Additional `Host` name to allow (repeatable). Use for Tailscale/MagicDNS hostnames; loopback and `*.localhost` are always allowed.
 
 ### `devproxy alloc <name>`
-Allocate or retrieve a reserved port in the `18000-18999` range (idempotent).
+Allocate or retrieve a port in the `18000-18999` range (idempotent). Allocation is best-effort: it scans the registry and probes with a short-lived listener; it does not reserve the port with the OS.
 * If `--dir` is omitted, defaults to the current working directory.
 * If a `Makefile` exists in the directory with `dev:` and/or `stop:` targets, automatically configures `--launch "make dev"` and `--stop "make stop"`.
 * `--desc string`: Human-readable description for the dashboard.
@@ -216,7 +265,14 @@ Allocate or retrieve a reserved port in the `18000-18999` range (idempotent).
 * `--launch string`: Shell command to launch service on-demand.
 * `--dir string`: Working directory for launch command.
 * `--stop string`: Command to stop the service.
-* `--json`: Output full route metadata in JSON format.
+* `--idle-timeout int`: Stop the service after N idle seconds (0 disables). Requires a `stop_cmd`; the reaper checks every 30 seconds.
+* `--json`: Output `name`, `port`, `url`, `description`, and `launch_cmd` as JSON (not the full route entry).
+* `--port int`: Proxy port used when constructing URLs in output (default: 8000).
+* `--config string`: Custom `routes.json` path.
+
+### `devproxy register <name> <port>`
+Register an existing port with DevProxy.
+* Accepts `--desc`, `--health`, `--launch`, `--dir`, `--stop`, `--idle-timeout`, `--no-frontend`, and `--config` with the same meanings as `alloc`.
 
 ### `devproxy port <name>`
 Print the allocated port for an existing registered application. Useful inside Makefiles:
@@ -225,10 +281,10 @@ PORT ?= $(shell devproxy port $(APP_NAME) 2>/dev/null || devproxy alloc $(APP_NA
 ```
 
 ### `devproxy init <name> [--lang <profile>] [--dir <path>]`
-Scaffold a standard rootless Podman zero-build `Makefile` and register the project with DevProxy.
+Scaffold a rootless Podman `Makefile` and register the project with DevProxy. Generated Makefiles default to `RUNTIME=krun`; use `RUNTIME=crun` on standard Podman without the krun runtime. Requires Podman (and krun for the default runtime). Also accepts `--desc`, `--health`, and `--config`.
 Supported language profiles:
 * `python` / `py`: Python 3.12-slim with pip cache volume and uvicorn/reload
-* `node` / `ts` / `js`: Node 22-slim with npm cache volume
+* `node` / `nodejs` / `js` / `javascript` / `ts` / `typescript`: Node 22-slim with npm cache volume
 * `go` / `golang`: Go 1.24-alpine with module cache volume
 * `rust` / `rs`: Rust 1.85-slim with cargo cache volumes
 * `lisp` / `common-lisp` / `cl`: SBCL via `daewok/lisp-devel` with Quicklisp volume
@@ -238,18 +294,34 @@ Supported language profiles:
 * `elm`: Elm via Node 22-slim with elm-live and npm cache
 
 ### `devproxy list`
-Print all currently registered routes, targets, descriptions, and health statuses.
+Print registered routes, ports, URLs, and descriptions. Health status is shown in the dashboard and by `GET /api/routes`.
+* `--json`: Output the registered routes as JSON.
+* `--port int`: Proxy port used when constructing URLs (default: 8000).
+* `--config string`: Custom `routes.json` path.
 
 ### `devproxy launch <name>`
 Launch the service in background using configured `launch_cmd`.
 
 ### `devproxy stop <name>`
-Stop the service using configured `stop_cmd`.
+Run the configured `stop_cmd` (if any), then terminate the managed process group or recorded pidfile after verifying its process identity. It no longer runs a blanket `fuser -k`; if a service is still healthy on its allocated port, `stop` returns an error instead of killing an unrelated listener.
 
 ### `devproxy remove <name>`
-Deregister a route and release its port allocation.
+Deregister a route. This does not stop a running service; the port becomes reusable only after the process exits.
+
 
 ---
+
+## Status and limits
+
+DevProxy is intended for **local development only**. It is not a hardened or audited remote proxy.
+
+- **No TLS; optional token auth.** Loopback has no login by default. The management API validates Host/Origin/content type and bounds bodies; `--auth-token`/`DEVPROXY_AUTH_TOKEN` enables bearer auth and is required for non-loopback binds. `--allowed-host` covers Tailscale/MagicDNS hosts. `--bind 0.0.0.0` exposes the service on every interface. Per-route `forward_auth` is configured only by editing `routes.json`, has no CLI flag, and protects proxied app routes only (not the dashboard or API).
+- **Tested on Linux.** The Go test suite and `go vet` run in CI on Linux; CI also cross-compiles the release matrix (Linux/macOS amd64+arm64, Windows amd64) and runs the Windows process-helper tests. The release workflow builds binaries and SHA-256 checksums on `v*` tags, but no release has been published yet and `go install` requires the module to be publicly reachable.
+- **Runtime is not tested on macOS or Windows.** Binaries compile for both, but `launch`, `stop`, and `init` assume shell/container tools (`bash`/`cmd`, `make`, Podman) and Windows does not support process-group control.
+- **Not tested:** live Podman/krun containers, Tailscale Serve, Caddy, systemd units, ufw rules, browser rendering, or real forward-auth providers.
+- **Port allocation is best-effort.** A free port is probed and released, not reserved by the OS; concurrent registry writes are serialized by a lock file, but another process can still bind the port after it is allocated.
+- **Optional dependencies:** `bash`/`cmd` and `git` for some features, `make` for generated scaffolds, Podman/krun for `init`, and network access for Mermaid diagrams loaded from jsDelivr. Tests use `bash` and `git` where applicable and skip those cases if the tools are absent.
+- **No release or tag has been published.** The repository remains private unless the maintainer changes that.
 
 ## License
 

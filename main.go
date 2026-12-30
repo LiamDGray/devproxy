@@ -19,10 +19,22 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           handler,
+		ReadTimeout:       30 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
+}
+
+type stringListFlag []string
+
+func (s *stringListFlag) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *stringListFlag) Set(value string) error {
+	*s = append(*s, value)
+	return nil
 }
 
 func reorderArgs(fs *flag.FlagSet, args []string) []string {
@@ -85,6 +97,39 @@ func detectMakefileCommands(dir string, launchCmd, stopCmd *string) {
 	}
 }
 
+type allocOptions struct {
+	launchCmd   string
+	launchDir   string
+	stopCmd     string
+	idleTimeout int
+	noFrontend  bool
+}
+
+func applyAllocOptions(reg *Registry, entry RouteEntry, opts allocOptions) (RouteEntry, error) {
+	if opts.launchCmd == "" && opts.launchDir == "" && opts.stopCmd == "" && opts.idleTimeout <= 0 && !opts.noFrontend {
+		return entry, nil
+	}
+	if opts.launchCmd != "" {
+		entry.LaunchCmd = opts.launchCmd
+	}
+	if opts.launchDir != "" {
+		entry.LaunchDir = opts.launchDir
+	}
+	if opts.stopCmd != "" {
+		entry.StopCmd = opts.stopCmd
+	}
+	if opts.idleTimeout > 0 {
+		entry.IdleTimeoutSec = opts.idleTimeout
+	}
+	if opts.noFrontend {
+		entry.NoFrontend = opts.noFrontend
+	}
+	if err := reg.Upsert(entry); err != nil {
+		return RouteEntry{}, err
+	}
+	return entry, nil
+}
+
 func runCLI(args []string, out io.Writer) error {
 	if len(args) == 0 {
 		printUsage(out)
@@ -101,8 +146,19 @@ func runCLI(args []string, out io.Writer) error {
 		port := fs.Int("port", 8000, "Port for devproxy to listen on")
 		bind := fs.String("bind", "127.0.0.1", "Host address to bind")
 		config := fs.String("config", "", "Path to routes.json")
+		authToken := fs.String("auth-token", "", "Bearer token for the dashboard and /api/* (required when binding non-loopback)")
+		var allowedHosts stringListFlag
+		fs.Var(&allowedHosts, "allowed-host", "Additional Host header name to allow (repeatable)")
 		if err := fs.Parse(reorderArgs(fs, cmdArgs)); err != nil {
 			return err
+		}
+
+		token := *authToken
+		if token == "" {
+			token = os.Getenv("DEVPROXY_AUTH_TOKEN")
+		}
+		if !isLoopbackBind(*bind) && token == "" {
+			return fmt.Errorf("refusing to bind %q without authentication: set --auth-token or DEVPROXY_AUTH_TOKEN", *bind)
 		}
 
 		reg, err := NewRegistry(*config)
@@ -111,6 +167,8 @@ func runCLI(args []string, out io.Writer) error {
 		}
 
 		handler := NewProxyHandler(reg, *port)
+		handler.SetAuthToken(token)
+		handler.SetAllowedHosts(allowedHosts)
 		stopReaper := make(chan struct{})
 		defer close(stopReaper)
 		handler.launcher.StartIdleReaper(30*time.Second, stopReaper)
@@ -243,23 +301,15 @@ func runCLI(args []string, out io.Writer) error {
 			return err
 		}
 
-		if *launchCmd != "" || *launchDir != "" || *stopCmd != "" || *idleTimeout > 0 || *noFrontend {
-			if *launchCmd != "" {
-				entry.LaunchCmd = *launchCmd
-			}
-			if *launchDir != "" {
-				entry.LaunchDir = *launchDir
-			}
-			if *stopCmd != "" {
-				entry.StopCmd = *stopCmd
-			}
-			if *idleTimeout > 0 {
-				entry.IdleTimeoutSec = *idleTimeout
-			}
-			if *noFrontend {
-				entry.NoFrontend = *noFrontend
-			}
-			_ = reg.Upsert(entry)
+		entry, err = applyAllocOptions(reg, entry, allocOptions{
+			launchCmd:   *launchCmd,
+			launchDir:   *launchDir,
+			stopCmd:     *stopCmd,
+			idleTimeout: *idleTimeout,
+			noFrontend:  *noFrontend,
+		})
+		if err != nil {
+			return err
 		}
 
 		if *asJSON {
@@ -307,12 +357,12 @@ func runCLI(args []string, out io.Writer) error {
 		}
 
 		entry := RouteEntry{
-			Name:        name,
-			Port:        port,
-			Description: *desc,
-			HealthPath:  *health,
-			LaunchCmd:   *launchCmd,
-			LaunchDir:   *launchDir,
+			Name:           name,
+			Port:           port,
+			Description:    *desc,
+			HealthPath:     *health,
+			LaunchCmd:      *launchCmd,
+			LaunchDir:      *launchDir,
 			StopCmd:        *stopCmd,
 			IdleTimeoutSec: *idleTimeout,
 			NoFrontend:     *noFrontend,
@@ -443,7 +493,7 @@ func printUsage(out io.Writer) {
 	fmt.Fprintln(out, `devproxy - Lightweight agent-compatible local reverse proxy & port allocator
 
 USAGE:
-  devproxy alloc <name> [--desc "..."] [--health "..."] [--dir "..."] [--launch "..."] [--stop "..."] [--json]
+  devproxy alloc <name> [--desc "..."] [--health "..."] [--dir "..."] [--launch "..."] [--stop "..."] [--idle-timeout N] [--no-frontend] [--json] [--port 8000] [--config PATH]
       Allocate a unique port in 18000-18999 (idempotent) and register the route.
       Auto-detects Makefile (make dev / make stop) and sets current dir if omitted.
       Outputs just the port number for shell scripts: PORT=$(devproxy alloc myapp)
@@ -451,26 +501,28 @@ USAGE:
   devproxy port <name>
       Query the port for an already registered application.
 
-  devproxy init <name> [--lang python|node|ts|go|rust|lisp|lean4|ocaml|haskell|elm] [--dir "..."]
+  devproxy init <name> [--lang python|node|ts|go|rust|lisp|lean4|ocaml|haskell|elm] [--dir "..."] [--desc "..."] [--health "..."] [--config PATH]
       Generate a standard rootless Podman zero-build Makefile and register with devproxy.
 
-  devproxy register <name> <port> [--desc "..."] [--health "..."]
+  devproxy register <name> <port> [--desc "..."] [--health "..."] [--launch "..."] [--dir "..."] [--stop "..."] [--idle-timeout N] [--no-frontend] [--config PATH]
       Register an existing application port with devproxy.
 
-  devproxy launch <name>
+  devproxy launch <name> (alias: start)
       Launch the service in background using configured launch_cmd.
 
   devproxy stop <name>
       Stop the service using configured stop_cmd or process group kill.
 
-  devproxy remove <name>
+  devproxy remove <name> (aliases: rm, delete)
       Remove an application route.
 
-  devproxy list [--json]
+  devproxy list [--json] [--port 8000] [--config PATH] (alias: ls)
       List all registered routes and their ports.
 
-  devproxy serve [--port 8000] [--bind 127.0.0.1]
-      Run the devproxy reverse proxy and dashboard daemon.`)
+  devproxy serve [--port 8000] [--bind 127.0.0.1] [--config PATH] [--auth-token TOKEN] [--allowed-host HOST]
+      Run the devproxy reverse proxy and dashboard daemon.
+      Non-loopback binds require --auth-token or DEVPROXY_AUTH_TOKEN.
+      --allowed-host may be repeated for Tailscale/MagicDNS or other hostnames.`)
 }
 
 func main() {
