@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -36,6 +37,9 @@ func TestStopReturnsErrorWhenUnmanagedServiceStillHealthy(t *testing.T) {
 }
 
 func TestStopRefusesStalePidfile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pidfile identity is not supported on Windows")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

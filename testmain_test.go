@@ -81,7 +81,7 @@ func testHTTPServerCommand(t *testing.T, port, readyPort int) string {
 		t.Fatalf("locate test binary: %v", err)
 	}
 	if runtime.GOOS == "windows" {
-		return fmt.Sprintf("set DEVPROXY_TEST_HELPER_PORT=%d&& set DEVPROXY_TEST_HELPER_READY_PORT=%d&& \"%s\"", port, readyPort, exe)
+		return fmt.Sprintf("set \"DEVPROXY_TEST_HELPER_PORT=%d\" && set \"DEVPROXY_TEST_HELPER_READY_PORT=%d\" && \"%s\"", port, readyPort, exe)
 	}
 	return fmt.Sprintf("DEVPROXY_TEST_HELPER_PORT=%d DEVPROXY_TEST_HELPER_READY_PORT=%d %s", port, readyPort, shellQuote(exe))
 }

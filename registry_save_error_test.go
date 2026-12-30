@@ -24,7 +24,7 @@ func TestAllocateReturnsSaveErrorForExistingRoute(t *testing.T) {
 	if _, err := reg.Allocate("app", "second", "/health"); err == nil {
 		t.Fatal("expected Allocate to return the save error for an existing route")
 	}
-	if entry, found := reg.Get("app"); !found || entry.Description != "first" {
+	if entry, found := reg.routes["app"]; !found || entry.Description != "first" {
 		t.Fatalf("in-memory route changed despite save failure: %+v (found=%v)", entry, found)
 	}
 }
@@ -44,7 +44,7 @@ func TestAllocateRevertsNewRouteWhenSaveFails(t *testing.T) {
 	if _, err := reg.Allocate("new-app", "desc", "/health"); err == nil {
 		t.Fatal("expected Allocate to return a save error")
 	}
-	if _, found := reg.Get("new-app"); found {
+	if _, found := reg.routes["new-app"]; found {
 		t.Fatal("failed allocation left a route in memory")
 	}
 }
