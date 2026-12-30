@@ -79,7 +79,7 @@ Tracked as repository issues:
 - **#11:** add soak tests for the idle reaper, launch/stop cycles, and registry reloads.
 - **#12:** publish an SBOM and sign release artifacts.
 - **#13:** Windows launcher runtime support and coverage.
-- **#14:** scheduled/long-running fuzz campaigns.
+- **#14:** scheduled/long-running fuzz campaigns — `.github/workflows/fuzz.yml` now runs each target for 30s weekly and on manual dispatch.
 
 GitHub Actions now runs the test suite on macOS and Windows (Windows launcher shell tests
 skip under #13) plus the race detector and `govulncheck` on Linux. The recorded demo was
