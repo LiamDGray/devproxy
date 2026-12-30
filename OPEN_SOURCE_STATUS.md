@@ -206,11 +206,13 @@ review history.
   (issue #11 resolved). A real-process load test and loopback-only pprof harness are
   documented (issue #10 resolved). No external security audit has been performed.
   Passing tests are not proof of security.
-- **No signed release/SBOM yet:** the release workflow builds checksummed assets on
-  tags, but no release/tag exists; `go install ...@latest` requires a published release.
-- **Supply-chain gaps:** actions are pinned and checksums are generated; `govulncheck`
-  and pinned static analyzers now run in CI. Release signing and SBOM publication remain
-  future work (see [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md) and issue #12).
+- **Release artifacts:** the release workflow builds SHA-256 checksums, SPDX SBOMs, and
+  GitHub artifact attestations, and supports a manual dry-run. No release/tag exists yet;
+  `go install ...@latest` requires a published release (see
+  [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md)).
+- **Supply-chain gaps:** actions are pinned and checksums, SBOMs, and attestations are
+  generated; `govulncheck` and pinned static analyzers run in CI. Remaining work is
+  issue #13 (Windows launcher runtime).
 
 ## AI-agent involvement
 

@@ -73,7 +73,11 @@ The analysis is a development signal, not a security audit.
 ### 1. Installation
 
 **Download a pre-built binary (when a release exists):**
-Download the binary for your platform (Linux, macOS, Windows) from the [Releases](https://github.com/LiamDGray/devproxy/releases) page. No release has been published yet; the release workflow builds binaries on `v*` tags.
+Download the binary for your platform (Linux, macOS, Windows) from the [Releases](https://github.com/LiamDGray/devproxy/releases) page. No release has been published yet; the release workflow builds binaries on `v*` tags and produces SHA-256 checksums, SPDX SBOMs, and GitHub artifact attestations. Verify a downloaded binary with:
+
+```bash
+gh attestation verify devproxy-linux-amd64 --repo LiamDGray/devproxy
+```
 
 **Or install via Go (when the module is publicly reachable):**
 ```bash
@@ -321,7 +325,7 @@ Deregister a route. This does not stop a running service; the port becomes reusa
 DevProxy is intended for **local development only**. It is not a hardened or audited remote proxy.
 
 - **No TLS; optional token auth.** Loopback has no login by default. The management API validates Host/Origin/content type and bounds bodies; `--auth-token`/`DEVPROXY_AUTH_TOKEN` enables bearer auth and is required for non-loopback binds. `--allowed-host` covers Tailscale/MagicDNS hosts. `--bind 0.0.0.0` exposes the service on every interface. Per-route `forward_auth` is configured only by editing `routes.json`, has no CLI flag, and protects proxied app routes only (not the dashboard or API).
-- **Tested in CI on Linux, macOS, and Windows.** Linux runs `gofmt`, `go vet`, the test suite, and the race detector; macOS and Windows run the test suite; the release matrix is cross-compiled for Linux/macOS amd64+arm64 and Windows amd64. Windows launcher shell tests are skipped because Windows launcher runtime support is incomplete (see issue #13). The release workflow builds binaries and SHA-256 checksums on `v*` tags, but no release has been published yet.
+- **Tested in CI on Linux, macOS, and Windows.** Linux runs `gofmt`, `go vet`, the test suite, and the race detector; macOS and Windows run the test suite; the release matrix is cross-compiled for Linux/macOS amd64+arm64 and Windows amd64. Windows launcher shell tests are skipped because Windows launcher runtime support is incomplete (see issue #13). The release workflow builds binaries, SHA-256 checksums, SPDX SBOMs, and GitHub artifact attestations on `v*` tags, but no release has been published yet.
 - **Windows launcher limits.** `launch`, `stop`, and `init` still assume shell/container tools (`bash`/`cmd`, `make`, Podman), and Windows does not support process-group control.
 - **Not tested:** live Podman/krun containers, Tailscale Serve, Caddy, systemd units, ufw rules, real forward-auth providers, or browser rendering outside the recorded Linux demo.
 - **Optional pprof is loopback-only.** `--pprof-addr` exposes `net/http/pprof` only when explicitly set, and non-loopback addresses are rejected. It is a local debugging feature, not a network service.
