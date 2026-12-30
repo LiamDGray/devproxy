@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -471,6 +472,9 @@ func TestAPIAllocEndpoint(t *testing.T) {
 }
 
 func TestAPILaunchAndStop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows launcher shell runtime is tracked in issue #13")
+	}
 	requireTool(t, "bash")
 	reg, err := NewRegistry(filepath.Join(t.TempDir(), "routes.json"))
 	if err != nil {
@@ -519,6 +523,9 @@ func TestAPILaunchAndStop(t *testing.T) {
 }
 
 func TestOnDemandLaunchSplash(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows launcher shell runtime is tracked in issue #13")
+	}
 	requireTool(t, "bash")
 	reg, err := NewRegistry(filepath.Join(t.TempDir(), "routes.json"))
 	if err != nil {

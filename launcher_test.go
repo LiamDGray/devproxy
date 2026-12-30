@@ -18,6 +18,9 @@ func getFreeTestPort(t *testing.T) int {
 }
 
 func TestLauncherStartAndStop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows launcher shell runtime is tracked in issue #13")
+	}
 	requireTool(t, "bash")
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "routes.json")
