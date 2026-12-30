@@ -27,6 +27,23 @@ flowchart TD
 
 ---
 
+## Comparison with comparable tools
+
+DevProxy is not a general-purpose production reverse proxy. It combines local path-prefix routing, a best-effort port allocator, and on-demand service launch. This is a quick orientation; the full feature matrix (including forward auth, load balancing, TCP/UDP, health checks, plugins, and sources) is in [COMPARISON.md](./COMPARISON.md). Last checked **2026-12-30**; `Yes` means documented built-in/core behavior, and `No` means no built-in behavior was found in the checked docs.
+
+| | DevProxy | Portless | Caddy | Traefik Proxy | Nginx (OSS) | Nginx Proxy Manager | Zoraxy |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Focus | Local dev proxy + port allocator + launcher | Stable named local URLs + port assignment | General HTTP server/proxy | Dynamic application proxy | Web server/proxy/load balancer | Nginx proxy GUI | Self-hosted proxy GUI |
+| Route naming | Path `/<app>/` | Hostname `*.localhost` | Host/path rules | Host/path rules + discovery | Host/path rules | Domain/stream entries | Host/virtual directories |
+| Port allocation | Yes (`18000–18999`, best-effort) | Yes (per dev server) | No | No | No | No | No |
+| App launch / idle stop | Yes / yes (optional) | Starts wrapped command / no app idle stop (proxy `--idle-exit`) | No / no | No / no | No / no | No / no | No / no |
+| Dashboard / management | Built-in dashboard + unauthenticated API | CLI/SDK/MCP; no built-in dashboard | Admin API; no built-in GUI | Dashboard + API | Config files + reload; no OSS GUI | Web GUI | Web GUI |
+| Agent tooling | CLI/JSON; no MCP/SDK | Skill + MCP server + SDK | None specific | None specific | None specific | None specific | None specific |
+| TLS / automatic HTTPS | No (front it with Tailscale Serve/Caddy) | Yes (local CA, port 443) | Yes (automatic) | Yes | Yes (manual config) | Yes | Yes |
+| License | MIT | Apache-2.0 | Apache-2.0 | MIT | BSD-2-Clause | MIT | AGPL |
+
+---
+
 ## Quickstart
 
 ### 1. Installation
