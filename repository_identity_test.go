@@ -8,6 +8,32 @@ import (
 	"testing"
 )
 
+func TestREADMEDocumentsNativeUnixAlternative(t *testing.T) {
+	readme, err := os.ReadFile(filepath.Join(".", "README.md"))
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	text := string(readme)
+	for _, want := range []string{
+		"## Native Unix alternative (when you already use systemd)",
+		"systemd-socket-proxyd --exit-idle-time",
+		"StopWhenUnneeded=yes",
+		"systemctl --user",
+		"journalctl --user",
+		"pandoc",
+		"mdcat",
+		"cross-platform convenience layer",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("README.md does not document %q", want)
+		}
+	}
+	anchor := "](#native-unix-alternative-when-you-already-use-systemd)"
+	if strings.Count(text, anchor) < 2 {
+		t.Errorf("README.md should link the native alternative from more than one section; found %d links", strings.Count(text, anchor))
+	}
+}
+
 func TestAgentSkillIsDocumented(t *testing.T) {
 	skillPath := filepath.Join(".", "skills", "devproxy", "SKILL.md")
 	skill, err := os.ReadFile(skillPath)

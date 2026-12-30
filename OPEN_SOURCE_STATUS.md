@@ -173,6 +173,9 @@ review history.
   serialized by a lock file, but another process can bind a port after allocation.
 - `forward_auth` is configured only by editing `routes.json`, has no CLI flag, and
   protects proxied app routes only.
+- DevProxy is a cross-platform convenience layer, not a replacement for systemd, Caddy,
+  or nginx; the README documents the native Linux recipe and marks the dashboard/README
+  preview as optional.
 - CI runs runtime tests on Linux, macOS, and Windows; Windows launcher runtime is explicitly unsupported. Launcher/scaffold runtime is not otherwise covered.
 - No release, tag, or deployment was published.
 

@@ -6,6 +6,8 @@
 
 DevProxy reduces local port-collision problems (`EADDRINUSE`) when developing multiple projects, spinning up microservices, or running AI coding agents in parallel.
 
+DevProxy is a **cross-platform convenience layer** for local development, not a replacement for systemd, Caddy, or nginx. On Linux, see the [native Unix alternative](#native-unix-alternative-when-you-already-use-systemd).
+
 ```mermaid
 flowchart TD
     Client[Browser / Curl Client] -->|HTTP :8000| DevProxy[DevProxy Core]
@@ -20,10 +22,12 @@ flowchart TD
 
 ## Why DevProxy?
 
+DevProxy is a cross-platform convenience layer, not a replacement for systemd, Caddy, or nginx. If you already manage services with systemd or run Caddy/nginx, the [native Unix alternative](#native-unix-alternative-when-you-already-use-systemd) is usually the better fit.
+
 * **Port Range Coordination (`18000–18999`)**: Allocates ports from a fixed range by scanning the registry and probing for a free port. Allocation is best-effort, not an OS reservation.
 * **Top-Level Folder Routing**: Access any registered app directly via `http://localhost:8000/<app-name>/`. Proxied apps appear under top-level folders with automatic path forwarding and redirect rewriting, eliminating fragile subdomain and DNS setup.
 * **Scriptable CLI + agent skill**: Usable from scripts, CI, and AI coding agents (for example Claude Code, Cursor, or Aider). Agents can allocate and query ports programmatically, and [`skills/devproxy/SKILL.md`](skills/devproxy/SKILL.md) provides a ready-to-install workflow and safety guide.
-* **Headless Service Previews**: Flag backend or CLI tools with `--no-frontend`; visiting their folder renders their `README.md` styled with a dark theme. Mermaid diagrams load from jsDelivr, so rendering them needs network access.
+* **Optional headless service previews**: Flag backend or CLI tools with `--no-frontend`; visiting their folder renders their `README.md` styled with a dark theme. The preview is optional and the proxy/launcher do not depend on it. Mermaid diagrams load from jsDelivr, so rendering them needs network access.
 * **On-Demand Lifecycle Launcher**: Launch Podman/Docker containers or background servers on demand when their endpoint is requested.
 * **Single static binary**: Written in Go with `CGO_ENABLED=0`. Optional launcher and scaffold features invoke `bash`/`cmd`, `git`, `make`, and Podman/krun.
 
@@ -147,6 +151,8 @@ DevProxy binds to `127.0.0.1` by default and is intended for local development. 
 * For local-only development on your laptop/workstation.
 * Apps appear directly under `http://localhost:8000/<app-name>/`.
 
+If you already manage services with systemd user units and Caddy/nginx, use the [native Unix alternative](#native-unix-alternative-when-you-already-use-systemd) instead; DevProxy's advantage is the cross-platform, no-unit-file workflow.
+
 ### When to use Tailscale Serve (No Caddy Required)
 Because apps are served under top-level folders on a single host/port, you can expose DevProxy across your entire Tailnet with automatic HTTPS using `tailscale serve` alone:
 
@@ -213,6 +219,97 @@ localhost {
     reverse_proxy 127.0.0.1:8000
 }
 ```
+
+---
+
+## Native Unix alternative (when you already use systemd)
+
+This section is for replacing DevProxy's routing and launcher with native Linux tools; it is
+different from [When to front with Caddy](#when-to-front-with-caddy), which keeps DevProxy
+for routing/lifecycle and uses Caddy only for TLS. This recipe targets Linux with a user
+systemd session and is not exercised by DevProxy's CI.
+
+Let systemd own the listening socket and Caddy or nginx route `/app/*` to it. For an app
+that only listens on a normal TCP port (for example `127.0.0.1:3000`), bridge the socket
+with `systemd-socket-proxyd` and let the backend stop when idle.
+
+1. Create `~/.config/systemd/user/app.socket`:
+
+   ```ini
+   [Socket]
+   ListenStream=127.0.0.1:18000
+
+   [Install]
+   WantedBy=sockets.target
+   ```
+
+2. Create the socket proxy service `~/.config/systemd/user/app.service`:
+
+   ```ini
+   [Unit]
+   Description=My app socket proxy
+   Requires=app-backend.service
+   After=app-backend.service
+
+   [Service]
+   Type=notify
+   ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min 127.0.0.1:3000
+   ```
+
+   Create the backend service `~/.config/systemd/user/app-backend.service` with
+   `StopWhenUnneeded=yes` so it exits when the proxy is idle:
+
+   ```ini
+   [Unit]
+   Description=My app
+   StopWhenUnneeded=yes
+
+   [Service]
+   ExecStart=%h/bin/myapp
+   ```
+
+   If the app supports socket activation (`LISTEN_FDS`), have its service receive the
+   socket directly and omit `systemd-socket-proxyd`.
+
+3. Route `/app/*` with Caddy or nginx. A `Caddyfile` for plain local HTTP:
+
+   ```caddyfile
+   http://localhost:8000 {
+       handle_path /app/* {
+           reverse_proxy 127.0.0.1:18000
+       }
+   }
+   ```
+
+   nginx equivalent, inside a `server {}` block:
+
+   ```nginx
+   location /app/ {
+       proxy_pass http://127.0.0.1:18000/;
+   }
+   ```
+
+4. Enable the socket and inspect the services:
+
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user enable --now app.socket
+   systemctl --user status app.socket app.service app-backend.service
+   journalctl --user -f -u app.service -u app-backend.service
+   ```
+
+   The first connection activates the app. After the proxy's idle timeout it exits, and
+   `StopWhenUnneeded=yes` lets the backend stop. The socket stays active, so the next
+   connection starts it again.
+
+5. Preview documentation without DevProxy:
+
+   ```bash
+   pandoc README.md -s -o index.html   # or: mdcat README.md
+   ```
+
+   Serve the generated HTML with Caddy's `file_server` if you want a browser preview.
+   Mermaid diagrams still need a renderer (`mmdc`) or a network CDN.
 
 ---
 
@@ -333,8 +430,9 @@ DevProxy is intended for **local development only**. It is not a hardened or aud
 - **Windows launcher is unsupported.** `launch`, `stop`, and `init` rely on Unix process groups and shell/container tools (`bash`, `make`, Podman); use WSL or a native process supervisor on Windows. The Windows binary builds and the remainder of the runtime is tested in CI.
 - **Not tested:** live Podman/krun containers, Tailscale Serve, Caddy, systemd units, ufw rules, real forward-auth providers, or browser rendering outside the recorded Linux demo.
 - **Optional pprof is loopback-only.** `--pprof-addr` exposes `net/http/pprof` only when explicitly set, and non-loopback addresses are rejected. It is a local debugging feature, not a network service.
+- **Optional conveniences:** the dashboard, README/Mermaid preview, and demo are optional; proxy routing, allocation, and launch/stop do not depend on them. Mermaid diagrams load from jsDelivr and need network access.
 - **Port allocation is best-effort.** A free port is probed and released, not reserved by the OS; concurrent registry writes are serialized by a lock file, but another process can still bind the port after it is allocated.
-- **Optional dependencies:** `bash`/`cmd` and `git` for some features, `make` for generated scaffolds, Podman/krun for `init`, and network access for Mermaid diagrams loaded from jsDelivr. Tests use `bash` and `git` where applicable and skip those cases if the tools are absent.
+- **Optional dependencies:** `bash`/`cmd` and `git` for some features, `make` for generated scaffolds, and Podman/krun for `init`. Tests use `bash` and `git` where applicable and skip those cases if the tools are absent.
 - **No release or tag has been published.** The repository is public, but `go install ...@latest` and release downloads require a published release.
 
 ## License
