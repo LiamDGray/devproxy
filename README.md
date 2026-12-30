@@ -57,6 +57,13 @@ Go/Python/ffmpeg/Playwright/edge-tts tooling into `.tools/` and records again.
 
 ---
 
+## Quality checks
+
+[ANALYSIS.md](ANALYSIS.md) records the current static, dynamic, coverage, fuzz, and
+benchmark results. Run the repeatable checks with `./scripts/analyze.sh` (add `--bench`,
+`--fuzz`, or `--race` for the heavier passes). The analysis is a development signal, not
+a security audit.
+
 ## Quickstart
 
 ### 1. Installation
