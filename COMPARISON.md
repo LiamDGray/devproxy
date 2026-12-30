@@ -44,7 +44,7 @@ linked source before relying on a cell.
 | Plugin / extensibility | No plugin system; `routes.json` and launch/stop commands | No plugin system; SDK and companion tools | Modules/plugins (Go) | Go/WASM plugins, middleware and provider ecosystem | Modules, njs, third-party modules | Advanced custom Nginx configuration | Plugin system and community features |
 | Supply-chain risk (qualitative) | **Low** runtime dependency risk: stdlib-only static binary; residual: Go toolchain, GitHub Actions (pinned by SHA), optional external commands, Mermaid CDN; SBOM + GitHub attestations in the release workflow; no published release yet | **Low–medium**: self-contained npm package, Node 24 runtime; npm/Node distribution and local CA trust | **Medium**: 167-module graph; official releases include SBOMs; upstream module and build risk | **Medium–high**: 411-module graph; large provider/plugin surface | **Medium**: C libraries/OpenSSL/zlib/PCRE depend on OS/distro updates | **High**: large Node/Nginx Docker image plus 50 direct npm dependencies | **Medium–high**: 226-module graph; plugins and community features |
 | License | MIT | Apache-2.0 | Apache-2.0 | MIT | BSD-2-Clause | MIT | AGPL |
-| Platform/runtime notes | Builds for Linux/macOS/Windows; CI runs tests on all three (Windows launcher shell tests skip under issue #13); launcher/scaffold need `bash`/`cmd`, `make`, Podman, and OS process tools | Node.js 24+; macOS/Linux/Windows | Go binary; all major platforms | Go binary/container; Kubernetes, Docker, Swarm, and other providers | C; many OS/platforms | Requires Docker | Go binary Linux/Windows; Docker |
+| Platform/runtime notes | Builds for Linux/macOS/Windows; CI runs tests on all three; Windows launcher is explicitly unsupported; launcher/scaffold need `bash`, `make`, Podman, and Unix process tools | Node.js 24+; macOS/Linux/Windows | Go binary; all major platforms | Go binary/container; Kubernetes, Docker, Swarm, and other providers | C; many OS/platforms | Requires Docker | Go binary Linux/Windows; Docker |
 
 ## Supply-chain snapshot
 
@@ -58,7 +58,7 @@ assessment, and review the numbers again after any comparable releases a major v
 
 - **Use DevProxy** if you want a small local proxy with path-prefix routing, a fixed-range
   port allocator, request-triggered launch, optional idle stop, and README preview. Accept
-  the current limits: no TLS, no mandatory admin authentication on loopback (a token is required for non-loopback binds), and Windows launcher shell tests still skip under issue #13. CI runs tests on Linux, macOS, and Windows.
+  the current limits: no TLS, no mandatory admin authentication on loopback (a token is required for non-loopback binds), and Windows launcher runtime is explicitly unsupported (use WSL or a native supervisor). CI runs tests on Linux, macOS, and Windows.
 - **Use Portless** if you want stable `*.localhost` hostnames, automatic per-server port
   assignment, and built-in agent tooling (skill, MCP server, SDK). It requires Node.js 24+.
 - **Use Caddy or Traefik** if you need production-grade TLS, load balancing, health checks,
