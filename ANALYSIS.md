@@ -72,16 +72,36 @@ costs, not for comparing machines or claiming production throughput.
 - The Markdown renderer takes about **0.065ms** for the sample document and is only on the
   headless documentation path.
 
+
+## Soak tests
+
+Run the opt-in soak pass with:
+
+```bash
+./scripts/soak.sh
+./scripts/soak.sh --race
+DEVPROXY_SOAK_DURATION=10s ./scripts/soak.sh
+```
+
+The pass covers repeated launch/stop cycles, the idle reaper, and concurrent registry
+writers. Recorded run on Go 1.26.12/linux (2s registry duration):
+
+- launch/stop + idle reaper: PASS in 0.12s; goroutines 2 -> 2
+- registry contention: PASS in 2.04s; goroutines 2 -> 2
+- race-detector run: PASS in 3.26s
+
+The default suite skips these tests unless `DEVPROXY_SOAK=1` is set.
+
 ## Additional analyses worth running later
 
 Tracked as repository issues:
 
 - **#10:** load-test a real `devproxy serve` process with an external HTTP load generator
   and collect `pprof` CPU/memory/trace profiles.
-- **#11:** add soak tests for the idle reaper, launch/stop cycles, and registry reloads.
 - **#12:** publish an SBOM and sign release artifacts.
 - **#13:** Windows launcher runtime support and coverage.
-- **#14:** scheduled/long-running fuzz campaigns — `.github/workflows/fuzz.yml` now runs each target for 30s weekly and on manual dispatch.
+
+`scheduled/long-running fuzzing` now runs through `.github/workflows/fuzz.yml`.
 
 GitHub Actions now runs the test suite on macOS and Windows (Windows launcher shell tests
 skip under #13) plus the race detector and `govulncheck` on Linux. The recorded demo was
@@ -91,4 +111,6 @@ run on Linux.
 
 - [`benchmark_test.go`](benchmark_test.go)
 - [`fuzz_test.go`](fuzz_test.go)
+- [`soak_test.go`](soak_test.go)
 - [`scripts/analyze.sh`](scripts/analyze.sh)
+- [`scripts/soak.sh`](scripts/soak.sh)
