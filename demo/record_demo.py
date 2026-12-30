@@ -32,6 +32,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "demo"
 DEFAULT_VOICE = "en-US-AndrewNeural"
+LOCAL_BROWSERS = ROOT / ".tools" / "ms-playwright"
+if LOCAL_BROWSERS.is_dir():
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(LOCAL_BROWSERS))
 
 SCENES = [
     {

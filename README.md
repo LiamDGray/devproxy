@@ -52,7 +52,8 @@ DevProxy is not a general-purpose production reverse proxy. It combines local pa
 
 [Watch the 66-second narrated demo](demo/devproxy-demo.mp4) — dashboard, headless README
 preview, on-demand app launch, and stop. The recording script and sample app are in
-[demo/README.md](demo/README.md).
+[demo/README.md](demo/README.md); `./demo/install_tools.sh --run` installs any missing
+Go/Python/ffmpeg/Playwright/edge-tts tooling into `.tools/` and records again.
 
 ---
 

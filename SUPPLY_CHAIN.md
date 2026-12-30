@@ -38,6 +38,10 @@ maturity, release signing, and maintainership matter too.
 - **Release status:** no release or tag has been published yet. The repository remains
   private. Release signing, SBOM publication, and a `govulncheck` CI job are not yet in
   place; these are explicit gaps.
+- **Demo tooling (not runtime):** `demo/install_tools.sh` installs pinned Python demo
+  packages and Playwright Chromium under `.tools/`, downloads Go with SHA-256
+  verification when needed, and uses the host package manager for missing ffmpeg/Python.
+  It is a development convenience and is not part of the released binary.
 - **Residual source of risk:** the Go toolchain, GitHub Actions and runner, pre-commit hook
   repositories, optional external commands and container images, and the Mermaid CDN.
 

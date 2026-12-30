@@ -24,26 +24,46 @@ Watch [devproxy-demo.mp4](devproxy-demo.mp4); the poster frame is
 
 ## Re-run
 
-Requirements:
-
-- Go 1.23+
-- Python 3 with `playwright==1.60.0` and `edge-tts==7.4.3`
-- Playwright Chromium (`playwright install chromium`)
-- `ffmpeg` and `ffprobe`
+### Bootstrap everything with one script
 
 ```bash
-python3 -m venv .venv
-. .venv/bin/activate
-pip install 'playwright==1.60.0' 'edge-tts==7.4.3'
-playwright install chromium
-python3 demo/record_demo.py
+./demo/install_tools.sh
+source .tools/env.sh
+python demo/record_demo.py
 ```
+
+Or install and record in one command:
+
+```bash
+./demo/install_tools.sh --run
+```
+
+[`install_tools.sh`](install_tools.sh) checks for Go 1.23+, Python 3.10+, ffmpeg/ffprobe,
+pinned Python packages (`playwright==1.60.0`, `edge-tts==7.4.3`), and Playwright Chromium.
+It installs missing system packages through the host package manager (which may request
+sudo), downloads Go from go.dev with SHA-256 verification if needed, installs Chromium
+with `playwright install chromium`, and keeps the virtualenv, Go, and browser under
+`.tools/` in this repository. It writes `.tools/env.sh` with the required environment.
+`DEVPROXY_DEMO_TOOLS_DIR` can point the install somewhere else.
 
 The script uses a temporary directory for the DevProxy config/logs and overrides
 `HOME`/`XDG_CONFIG_HOME` for the spawned DevProxy process; it does not write the real
 user config. It needs network access for TTS and for the Mermaid CDN if the diagram is
 to render. Use `--no-tts` for a silent recording, or override `--voice`, `--output`, or
 `--poster`.
+
+### Manual fallback
+
+Requirements: Go 1.23+, Python 3 with `playwright==1.60.0` and `edge-tts==7.4.3`,
+Playwright Chromium (`playwright install chromium`), `ffmpeg`, and `ffprobe`.
+
+```bash
+python3 -m venv .tools/venv
+. .tools/venv/bin/activate
+pip install 'playwright==1.60.0' 'edge-tts==7.4.3'
+playwright install chromium
+python3 demo/record_demo.py
+```
 
 The committed video was recorded with Playwright 1.60.0 and edge-tts 7.4.3 on
 2026-12-30.
