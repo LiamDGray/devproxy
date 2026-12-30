@@ -68,7 +68,7 @@ Mermaid CDN.
   version.
 - **Windows build fix:** Unix process-group syscalls moved behind build-tagged
   `proc_unix.go` / `proc_windows.go` helpers. Windows now compiles. CI now runs
-  runtime tests on macOS and Windows; Windows launcher shell tests skip under issue #13.
+  runtime tests on macOS and Windows; Windows launcher runtime is explicitly unsupported.
 - **Security fixes:** HTML-escape Mermaid code blocks; allow only
   `http`/`https`/`mailto`/relative link and image URLs; do not follow redirects in
   `forward_auth`; derive `X-Forwarded-For` from the peer address for auth calls and
@@ -173,7 +173,7 @@ review history.
   serialized by a lock file, but another process can bind a port after allocation.
 - `forward_auth` is configured only by editing `routes.json`, has no CLI flag, and
   protects proxied app routes only.
-- CI runs runtime tests on Linux, macOS, and Windows; Windows launcher shell tests skip under issue #13. Launcher/scaffold runtime is not otherwise covered.
+- CI runs runtime tests on Linux, macOS, and Windows; Windows launcher runtime is explicitly unsupported. Launcher/scaffold runtime is not otherwise covered.
 - No release, tag, or deployment was published.
 
 ## What a human reviewer should check first
@@ -195,8 +195,8 @@ review history.
   non-loopback binds and is supported via `--auth-token`/`DEVPROXY_AUTH_TOKEN`. Do not
   expose DevProxy to an untrusted network without a firewall and a token/authenticating
   proxy.
-- **Runtime coverage:** CI runs tests on macOS and Windows; Windows launcher shell
-  tests skip under issue #13. Live Podman/krun containers, Tailscale Serve, Caddy,
+- **Runtime coverage:** CI runs tests on macOS and Windows; Windows launcher runtime is
+  explicitly unsupported. Live Podman/krun containers, Tailscale Serve, Caddy,
   systemd, ufw, and real forward-auth providers are not runtime-tested. The browser
   demo and Mermaid preview were exercised on Linux only.
 - **Analysis status:** the race detector and `govulncheck` were run. After the Go
@@ -211,8 +211,8 @@ review history.
   `go install ...@latest` requires a published release (see
   [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md)).
 - **Supply-chain gaps:** actions are pinned and checksums, SBOMs, and attestations are
-  generated; `govulncheck` and pinned static analyzers run in CI. Remaining work is
-  issue #13 (Windows launcher runtime).
+  generated; `govulncheck` and pinned static analyzers run in CI. Windows launcher runtime
+  is explicitly unsupported; the remaining test surface is documented above.
 
 ## AI-agent involvement
 

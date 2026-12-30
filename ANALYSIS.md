@@ -121,18 +121,13 @@ main DevProxy-specific latency cost (0.68ms full path vs 0.40ms proxy-only). The
 test found no failures or correctness regression; further health-check caching remains
 an optimization opportunity, not a correctness blocker.
 
-## Additional analyses worth running later
+## Follow-ups
 
-Tracked as repository issues:
-
-- **#12:** publish an SBOM and sign release artifacts.
-- **#13:** Windows launcher runtime support and coverage.
-
-`scheduled/long-running fuzzing` now runs through `.github/workflows/fuzz.yml`.
-
-GitHub Actions now runs the test suite on macOS and Windows (Windows launcher shell tests
-skip under #13) plus the race detector and `govulncheck` on Linux. The recorded demo was
-run on Linux.
+All seven follow-up issues from this pass (#8-#14) are closed. Scheduled fuzzing runs
+through `.github/workflows/fuzz.yml`, and Windows launcher runtime is explicitly
+unsupported. GitHub Actions runs the test suite on macOS and Windows plus the race
+detector, `govulncheck`, and static analysis on Linux. The recorded demo was run on
+Linux.
 
 ## Code
 
