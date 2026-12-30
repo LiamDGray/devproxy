@@ -82,9 +82,8 @@ Tracked as repository issues:
 - **#13:** Windows launcher runtime support and coverage.
 - **#14:** scheduled/long-running fuzz campaigns.
 
-macOS/Windows runtime coverage is being added through GitHub Actions; the current local
-suite and demo were run on Linux. Windows launcher shell behavior remains the separate
-#13 limitation.
+GitHub Actions now runs the test suite on macOS and Windows (Windows launcher shell tests
+skip under #13) plus the race detector on Linux. The recorded demo was run on Linux.
 
 ## Code
 

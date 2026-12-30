@@ -18,8 +18,9 @@ It is intended for **local development only**. It has no TLS; management token a
 - Sprint code/docs commit: `7459238` (`chore: open-source readiness sprint`).
 - Comparison table commit: `786a499` (`docs: add current comparison with comparable tools`).
 - Hardening, demo, and supply-chain commit: `1978f0b` (`feat: harden local proxy and add narrated demo`).
-- This report was originally committed as `479ea74` and is updated in a follow-up docs commit.
-- No sprint commit was merged into `main`.
+- This report was originally committed as `479ea74` and is updated in follow-up docs commits.
+- All sprint, hardening, demo, analysis, and runtime-CI work is merged into `main`; merged feature branches were deleted after landing.
+- Runtime CI (macOS/Windows test matrix + Linux race job) was merged via PR #15 as `ad55817`.
 
 ## Commands run and results
 
@@ -38,12 +39,14 @@ directories inside a temporary directory under the repository.
 | `CGO_ENABLED=0 GOOS=windows go test -c` | PASS (compiles the Windows helper tests) |
 | `python3 demo/record_demo.py` (Playwright + edge-tts + ffmpeg) | PASS; produced a 66.2s H.264/AAC video and poster frame |
 | `git diff --check` | PASS |
+| GitHub Actions CI (Linux tests/vet/race, macOS/Windows runtime tests, release cross-builds) | PASS (PR #15, merged as `ad55817`) |
 
-Tools that could not be run because they are not installed: `staticcheck`,
-`govulncheck`, and `golangci-lint`. The Go race detector was not run (CGO/C
-toolchain headers unavailable). The suite's pre-push pre-commit hooks
-(`detect-private-key`, `detect-secrets`) passed. The demo needed network access for
-edge-tts and the Mermaid CDN.
+Tools not installed at sprint time: `staticcheck`, `govulncheck`, and
+`golangci-lint`. A later analysis pass ran `govulncheck` and the race detector (see
+[ANALYSIS.md](ANALYSIS.md)); `staticcheck`, `golangci-lint`, and `gosec` remain
+unrun (issue #9). The suite's pre-push pre-commit hooks (`detect-private-key`,
+`detect-secrets`) passed. The demo needed network access for edge-tts and the
+Mermaid CDN.
 
 ## What changed in this sprint
 
@@ -59,12 +62,13 @@ edge-tts and the Mermaid CDN.
   server. Launcher tests no longer require `python3` or `fuser`; they assert launch
   success/health and register `t.Cleanup` stop handlers. Cold-start tests no longer
   use hardcoded "unreachable" ports.
-- **CI and release:** added `.github/workflows/ci.yml` running `go test` and
-  `go vet` on Linux plus a release-target cross-build matrix; both workflows now set
-  Go from `go.mod` instead of hardcoding a version.
+- **CI and release:** `.github/workflows/ci.yml` runs `go vet`, tests, and the race
+  detector on Linux, runtime tests on macOS and Windows, and the release-target
+  cross-build matrix; both workflows set Go from `go.mod` instead of hardcoding a
+  version.
 - **Windows build fix:** Unix process-group syscalls moved behind build-tagged
-  `proc_unix.go` / `proc_windows.go` helpers. Windows now compiles. Launcher runtime
-  on Windows/macOS remains untested and launch/stop still use Unix shell tools.
+  `proc_unix.go` / `proc_windows.go` helpers. Windows now compiles. CI now runs
+  runtime tests on macOS and Windows; Windows launcher shell tests skip under issue #13.
 - **Security fixes:** HTML-escape Mermaid code blocks; allow only
   `http`/`https`/`mailto`/relative link and image URLs; do not follow redirects in
   `forward_auth`; derive `X-Forwarded-For` from the peer address for auth calls and
@@ -169,7 +173,7 @@ review history.
   serialized by a lock file, but another process can bind a port after allocation.
 - `forward_auth` is configured only by editing `routes.json`, has no CLI flag, and
   protects proxied app routes only.
-- Windows/macOS binaries compile, but launcher/scaffold runtime is only tested on Linux.
+- CI runs runtime tests on Linux, macOS, and Windows; Windows launcher shell tests skip under issue #13. Launcher/scaffold runtime is not otherwise covered.
 - No release, tag, or deployment was published.
 
 ## What a human reviewer should check first
@@ -191,17 +195,19 @@ review history.
   non-loopback binds and is supported via `--auth-token`/`DEVPROXY_AUTH_TOKEN`. Do not
   expose DevProxy to an untrusted network without a firewall and a token/authenticating
   proxy.
-- **Not runtime-tested:** Windows and macOS launcher behavior, live Podman/krun
-  containers, Tailscale Serve, Caddy, systemd, ufw, and real forward-auth providers.
-  The browser demo and Mermaid preview were exercised on Linux only.
-- **Not run:** race detector, `staticcheck`, `govulncheck`, and any external security
-  audit. Passing tests are not proof of security.
+- **Runtime coverage:** CI runs tests on macOS and Windows; Windows launcher shell
+  tests skip under issue #13. Live Podman/krun containers, Tailscale Serve, Caddy,
+  systemd, ufw, and real forward-auth providers are not runtime-tested. The browser
+  demo and Mermaid preview were exercised on Linux only.
+- **Analysis gaps:** the race detector and `govulncheck` were run; `govulncheck`
+  reports 57 reachable standard-library vulnerabilities under Go 1.23.2 (issue #8).
+  `staticcheck`, `golangci-lint`, and `gosec` remain unrun (issue #9). No external
+  security audit has been performed. Passing tests are not proof of security.
 - **No signed release/SBOM yet:** the release workflow builds checksummed assets on
-  tags, but no release/tag exists and `go install ...@latest` requires the module to be
-  public; the repository is currently private.
+  tags, but no release/tag exists; `go install ...@latest` requires a published release.
 - **Supply-chain gaps:** actions are pinned and checksums are generated, but release
   signing, SBOM publication, and a `govulncheck` CI job remain future work (see
-  [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md)).
+  [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md) and issues #8, #9, #12, #14).
 
 ## AI-agent involvement
 
@@ -212,7 +218,7 @@ fresh agents is not proof; a human reviewer is authoritative.
 
 ## Repository state confirmation
 
-- Repository `LiamDGray/devproxy` is **PRIVATE**.
+- Repository `LiamDGray/devproxy` is **PUBLIC** (made public by maintainer decision).
 - No tag or release was created or published.
-- The sprint branch `feat/open-source-readiness` contains the work; it was not merged
-  into `main`.
+- All work is merged into `main`; no merged feature branches remain locally or remotely.
+- Runtime CI passed on Linux, macOS, and Windows before merge (`ad55817`).
