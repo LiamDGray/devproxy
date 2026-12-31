@@ -49,6 +49,41 @@ func TestDocsDocumentNativePlatformAlternatives(t *testing.T) {
 	}
 }
 
+func TestREADMEDocsIndexLinksMovedGuides(t *testing.T) {
+	readme, err := os.ReadFile(filepath.Join(".", "README.md"))
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	text := string(readme)
+	guides := []struct {
+		path    string
+		heading string
+	}{
+		{"docs/CLI.md", "# CLI Reference"},
+		{"docs/NETWORKING.md", "# Networking, Tailscale, and Caddy"},
+		{"docs/OPERATIONS.md", "# Operations"},
+		{"docs/AGENT_INTEGRATION.md", "# Agent Integration"},
+	}
+	for _, guide := range guides {
+		if !strings.Contains(text, "("+guide.path+")") {
+			t.Errorf("README.md does not link %s", guide.path)
+		}
+		content, err := os.ReadFile(filepath.Join(".", filepath.FromSlash(guide.path)))
+		if err != nil {
+			t.Fatalf("read %s: %v", guide.path, err)
+		}
+		if !strings.Contains(string(content), guide.heading) {
+			t.Errorf("%s does not start with %q", guide.path, guide.heading)
+		}
+	}
+	if strings.Contains(text, "## CLI Reference") {
+		t.Error("README.md still embeds the full CLI reference")
+	}
+	if strings.Contains(text, "## Systemd Service (Linux User Service)") {
+		t.Error("README.md still embeds the full systemd service guide")
+	}
+}
+
 func TestAgentSkillIsDocumented(t *testing.T) {
 	skillPath := filepath.Join(".", "skills", "devproxy", "SKILL.md")
 	skill, err := os.ReadFile(skillPath)
